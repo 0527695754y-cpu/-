@@ -38,6 +38,7 @@ export interface SynagogueSettings {
   scrollingMessage?: string;
   customPrayers: PrayerTime[];
   enableAutoScroll?: boolean; // toggle auto scroll on/off
+  localDatabaseOnly?: boolean; // configuration of purely offline local usage
   
   // Welcome Section
   welcomeTitle: string;

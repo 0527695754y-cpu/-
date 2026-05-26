@@ -192,22 +192,44 @@ export default function App() {
 
   // Update settings when changed in another tab or another device via Firestore database
   useEffect(() => {
-    const docRef = doc(db, 'settings', 'global');
-    const unsubscribe = onSnapshot(docRef, (docSnap) => {
-      if (docSnap.exists()) {
-        const data = docSnap.data() as SynagogueSettings;
-        setSettings(data);
-      } else {
-        // Document doesn't exist yet, let's bootstrap it with our current settings state
-        setDoc(docRef, settings).catch((err) => {
-          console.error("Failed to bootstrap configurations in Firestore:", err);
-        });
+    const localSaved = localStorage.getItem('synagogue_settings');
+    if (localSaved) {
+      try {
+        const parsed = JSON.parse(localSaved);
+        if (parsed.localDatabaseOnly) {
+          console.log("מצב מקומי פעיל: סנכרון ענן כבוי.");
+          return;
+        }
+      } catch (e) {
+        // ignore
       }
-    }, (error) => {
-      handleFirestoreError(error, OperationType.GET, 'settings/global');
-    });
+    }
 
-    return () => unsubscribe();
+    try {
+      const docRef = doc(db, 'settings', 'global');
+      const unsubscribe = onSnapshot(docRef, (docSnap) => {
+        if (docSnap.exists()) {
+          const data = docSnap.data() as SynagogueSettings;
+          setSettings(prev => {
+            if (data.localDatabaseOnly) {
+              return prev;
+            }
+            return { ...prev, ...data };
+          });
+        } else {
+          // Document doesn't exist yet, let's bootstrap it with our current settings state
+          setDoc(docRef, settings).catch((err) => {
+            console.error("Failed to bootstrap configurations in Firestore:", err);
+          });
+        }
+      }, (error) => {
+        console.warn("Firestore connection is offline or has limited permissions. Operating 100% locally.", error);
+      });
+
+      return () => unsubscribe();
+    } catch (e) {
+      console.warn("Could not establish cloud synchronization. Running in full local mode:", e);
+    }
   }, []);
 
   // Update current time every minute
@@ -295,10 +317,17 @@ export default function App() {
   const handleSaveSettings = async (newSettings: SynagogueSettings) => {
     setSettings(newSettings);
     localStorage.setItem('synagogue_settings', JSON.stringify(newSettings));
+    
+    // Explicitly bypass writing to Firestore if in secure offline local mode
+    if (newSettings.localDatabaseOnly) {
+      console.log("Settings saved locally. Cloud synchronization skipped as requested.");
+      return;
+    }
+
     try {
       await setDoc(doc(db, 'settings', 'global'), newSettings);
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'settings/global');
+      console.warn("Failed to synchronize settings with cloud. Data remains safe locally:", error);
     }
   };
 
@@ -895,6 +924,11 @@ export default function App() {
             <span className="text-[#ffd700]/70 font-mono text-[10px] lg:text-xs tracking-widest uppercase">
               {settings.city}
             </span>
+            {settings.localDatabaseOnly && (
+              <span className="bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 px-2.5 py-0.5 rounded-full text-[9px] font-black select-none tracking-wider mr-1" title="המערכת פועלת במצב מקומי מלא ללא תלות בענן או בינה מלאכותית">
+                🔒 מקומי ומאובטח
+              </span>
+            )}
             <span className="text-xl lg:text-2xl animate-pulse">🕯️</span>
           </div>
 

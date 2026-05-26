@@ -1874,6 +1874,42 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                         </div>
                       </div>
 
+                      {/* Database & Local Mode settings */}
+                      <div>
+                        <h3 className="text-[#ffd700] text-xs font-black uppercase tracking-wider mb-2">💾 סוג עבודה ומסד נתונים (לוקאלי / ענן)</h3>
+                        <div className="bg-white/5 p-4 rounded-xl border border-white/5 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <div className="text-right">
+                              <span className="block text-xs font-bold text-white">הפעל מצב מקומי מאובטח (עבודה 100% לוקאלית)</span>
+                              <span className="block text-[9px] text-slate-400">מאחסן את הנתונים בדפדפן המקומי בלבד, מונע סנכרון עם ענן, אינו דורש אינטרנט ומנטרל כל צורך בשרתים או שירותי צד שלישי</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setFormData(prev => ({ ...prev, localDatabaseOnly: !(prev.localDatabaseOnly === false) }))}
+                              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                                formData.localDatabaseOnly !== false ? 'bg-emerald-500' : 'bg-slate-700'
+                              }`}
+                              style={{ backgroundColor: formData.localDatabaseOnly !== false ? '#10b981' : '#475569' }}
+                            >
+                              <span
+                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-slate-950 shadow ring-0 transition duration-200 ease-in-out ${
+                                  formData.localDatabaseOnly !== false ? '-translate-x-5' : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+                          </div>
+                          
+                          <div className="p-2.5 bg-emerald-500/10 border border-emerald-500/20 rounded-lg text-emerald-300 text-[10px] space-y-1 text-right">
+                            <p className="font-bold flex items-center justify-end gap-1">
+                              <span>אין צורך בבינה מלאכותית או שרתי צד ג' ובכל מחושב לוקאלית לחלוטין! ⚙️</span>
+                            </p>
+                            <p className="leading-normal opacity-80">
+                              כל זמני התפילה והתאריכים העבריים מחושבים באמצעות נוסחאות אסטרונומיות מתמטיות ישירות על המכשיר שלך ללא כל תלות בשרתים או אינטרנט.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
                       {/* Zmanim Location & Coordinates */}
                       <div>
                         <h3 className="text-[#ffd700] text-xs font-black uppercase tracking-wider mb-2">🌍 מיקום וקואורדינטות (לקביעת זמני הלכה מדויקים)</h3>
