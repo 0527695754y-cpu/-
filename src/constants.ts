@@ -13,7 +13,7 @@ export const DEFAULT_SETTINGS: SynagogueSettings = {
   themeColor: "#8B4513", // Saddle Brown
   scrollingMessage: "ברוכים הבאים לבית הכנסת שלהבת שמחה - מודיעין עילית",
   customPrayers: [],
-  localDatabaseOnly: true,
+  localDatabaseOnly: false,
   welcomeTitle: "ברוכים הבאים לבית השם",
   welcomeText: '"ואני ברוב חסדך אבוא ביתך אשתחוה אל היכל קדשך ביראתך"',
   welcomeImageUrl: "",

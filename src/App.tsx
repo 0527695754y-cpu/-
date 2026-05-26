@@ -924,11 +924,6 @@ export default function App() {
             <span className="text-[#ffd700]/70 font-mono text-[10px] lg:text-xs tracking-widest uppercase">
               {settings.city}
             </span>
-            {settings.localDatabaseOnly && (
-              <span className="bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 px-2.5 py-0.5 rounded-full text-[9px] font-black select-none tracking-wider mr-1" title="המערכת פועלת במצב מקומי מלא ללא תלות בענן או בינה מלאכותית">
-                🔒 מקומי ומאובטח
-              </span>
-            )}
             <span className="text-xl lg:text-2xl animate-pulse">🕯️</span>
           </div>
 
