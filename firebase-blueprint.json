@@ -1,0 +1,38 @@
+{
+  "entities": {
+    "SynagogueSettings": {
+      "title": "Synagogue Settings",
+      "description": "Dynamic layout, prayers, activities, announcements and memorials shown on the digital board.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "The name of the Synagogue" },
+        "city": { "type": "string", "description": "City of location" },
+        "latitude": { "type": "number", "description": "Lattitude coordinate for Zmanim" },
+        "longitude": { "type": "number", "description": "Longitude coordinate for Zmanim" },
+        "shacharitTime": { "type": "string", "description": "Shacharit time" },
+        "minchaOffset": { "type": "number" },
+        "maarivOffset": { "type": "number" },
+        "shabbatMinchaOffset": { "type": "number" },
+        "motzaeiShabbatMaarivOffset": { "type": "number" },
+        "themeColor": { "type": "string" },
+        "scrollingMessage": { "type": "string" },
+        "enableAutoScroll": { "type": "boolean" },
+        "welcomeTitle": { "type": "string" },
+        "welcomeText": { "type": "string" },
+        "welcomeImageUrl": { "type": "string" },
+        "welcomeImageOpacity": { "type": "number" },
+        "welcomeImageScale": { "type": "number" },
+        "cardColumns": { "type": "number" },
+        "cardBackgroundColor": { "type": "string" },
+        "cardSize": { "type": "string" }
+      },
+      "required": ["name", "city"]
+    }
+  },
+  "firestore": {
+    "/settings/global": {
+      "schema": "SynagogueSettings",
+      "description": "Global config and schedule parameters for the board."
+    }
+  }
+}

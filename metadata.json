@@ -1,0 +1,8 @@
+{
+  "name": "יחל ישראל - ניהול זמני תפילה לבית כנסת",
+  "description": "אפליקציה לניהול והצגת זמני תפילה לבית הכנסת יחל ישראל במודיעין עילית",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
