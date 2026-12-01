@@ -9,6 +9,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { format, isSameDay, addDays, subDays } from 'date-fns';
 import { he } from 'date-fns/locale';
 import { calculatePrayerTimes, getHebrewDate } from '../lib/zmanim';
+import { compressImageBase64 } from '../utils/imageCompressor';
 
 function PatternBuilder({ value, onChange }: { value: string; onChange: (pattern: string) => void }) {
   const [activeDots, setActiveDots] = useState<number[]>(() => {
@@ -125,7 +126,7 @@ export function getUserPrefix(username: string): string {
 
 interface AdminPanelProps {
   settings: SynagogueSettings;
-  onSave: (settings: SynagogueSettings) => void;
+  onSave: (settings: SynagogueSettings, forceImmediate?: boolean) => void;
   onClose: () => void;
   fullScreen?: boolean;
 }
@@ -144,8 +145,35 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
   const [currentTime, setCurrentTime] = useState(new Date());
   const [showSavedToast, setShowSavedToast] = useState(false);
 
-  // Load current user context
-  const [currentUser, setCurrentUser] = useState<any>(() => {
+  // Kiosk Overlay upload status
+  const [kioskUploadStatus, setKioskUploadStatus] = useState<{
+    stage: 'idle' | 'reading' | 'success';
+    fileName?: string;
+    errorText?: string;
+  }>({ stage: 'idle' });
+
+  // Shabbat Sponsor upload status
+  const [shabbatSponsorUploadStatus, setShabbatSponsorUploadStatus] = useState<{
+    stage: 'idle' | 'reading' | 'success';
+    fileName?: string;
+    errorText?: string;
+  }>({ stage: 'idle' });
+
+  // Synagogue Banner direct upload status
+  const [bannerUploadStatus, setBannerUploadStatus] = useState<{
+    stage: 'idle' | 'reading' | 'success';
+    fileName?: string;
+    fileSize?: number;
+    errorText?: string;
+  }>({ stage: 'idle' });
+
+  // Shabbat Clock Event Inputs
+  const [newClockDay, setNewClockDay] = useState<number>(6); // Default Saturday
+  const [newClockStart, setNewClockStart] = useState<string>('00:00');
+  const [newClockEnd, setNewClockEnd] = useState<string>('08:00');
+
+  // Load current user's initial session context
+  const [sessionUser, setSessionUser] = useState<any>(() => {
     try {
       const saved = sessionStorage.getItem('current_logged_in_user');
       return saved ? JSON.parse(saved) : null;
@@ -153,6 +181,55 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
       return null;
     }
   });
+
+  // Dynamically resolve up-to-date user permissions from settings in real-time!
+  const currentUser = useMemo(() => {
+    if (!sessionUser) return null;
+    if (sessionUser.id === 'super-admin') return sessionUser;
+    
+    // Find the current live user data in settings.users
+    const found = (settings.users || []).find((u: any) => u.id === sessionUser.id || u.username === sessionUser.username);
+    return found || sessionUser;
+  }, [sessionUser, settings.users]);
+
+  // A setter function to update the session user when changing password
+  const setCurrentUser = (updatedUser: any) => {
+    setSessionUser(updatedUser);
+  };
+
+  // Sync settings (props) changes from other clients/devices via Firestore to formData in real-time
+  useEffect(() => {
+    const hasUnsavedChanges = JSON.stringify(formData) !== JSON.stringify(settings);
+
+    const activeEl = document.activeElement;
+    const isEditing = activeEl && (
+      activeEl.tagName === 'INPUT' || 
+      activeEl.tagName === 'TEXTAREA' || 
+      activeEl.tagName === 'SELECT' ||
+      activeEl.getAttribute('contenteditable') === 'true'
+    );
+    if (!isEditing && !hasUnsavedChanges) {
+      setFormData(settings);
+    }
+  }, [settings, formData]);
+
+  const [isDeviceBiometricSupported, setIsDeviceBiometricSupported] = useState(true);
+
+  useEffect(() => {
+    const handleDeviceBiometricCheck = async () => {
+      try {
+        if (window.PublicKeyCredential && typeof window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function') {
+          const result = await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+          setIsDeviceBiometricSupported(result);
+        } else {
+          setIsDeviceBiometricSupported(false);
+        }
+      } catch {
+        setIsDeviceBiometricSupported(false);
+      }
+    };
+    handleDeviceBiometricCheck();
+  }, []);
 
   // Self change password states for local users
   const [localNewPassword, setLocalNewPassword] = useState('');
@@ -380,7 +457,7 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
         setTimeout(() => {
           setShowBiometricOverlay(false);
           if (purpose === 'save') {
-            onSave(formData);
+            onSave(formData, true);
             setShowSavedToast(true);
             setTimeout(() => setShowSavedToast(false), 4500);
           }
@@ -440,10 +517,14 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
       dynamicBase: 'sunset',
       offsetMinutes: 0
     };
-    setFormData(prev => ({
-      ...prev,
-      customPrayers: [...(prev.customPrayers || []), newPrayer]
-    }));
+    setFormData(prev => {
+      const updated = {
+        ...prev,
+        customPrayers: [...(prev.customPrayers || []), newPrayer]
+      };
+      onSave(updated);
+      return updated;
+    });
   };
 
   const updateCustomPrayer = (index: number, fieldOrFields: keyof PrayerTime | Partial<PrayerTime>, value?: any) => {
@@ -454,18 +535,26 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
       } else {
         updatedPrayers[index] = { ...updatedPrayers[index], [fieldOrFields as keyof PrayerTime]: value };
       }
-      setFormData(prev => ({
-        ...prev,
-        customPrayers: updatedPrayers
-      }));
+      setFormData(prev => {
+        const updated = {
+          ...prev,
+          customPrayers: updatedPrayers
+        };
+        onSave(updated);
+        return updated;
+      });
     }
   };
 
   const removeCustomPrayer = (index: number) => {
-    setFormData(prev => ({
-      ...prev,
-      customPrayers: (prev.customPrayers || []).filter((_, i) => i !== index)
-    }));
+    setFormData(prev => {
+      const updated = {
+        ...prev,
+        customPrayers: (prev.customPrayers || []).filter((_, i) => i !== index)
+      };
+      onSave(updated);
+      return updated;
+    });
   };
 
   // Activities helpers
@@ -476,25 +565,37 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
       subtitle: 'מיקום ושם המגיד', 
       time: '19:30' 
     };
-    setFormData(prev => ({ 
-      ...prev, 
-      activities: [...(prev.activities || []), newActivity] 
-    }));
+    setFormData(prev => {
+      const updated = { 
+        ...prev, 
+        activities: [...(prev.activities || []), newActivity] 
+      };
+      onSave(updated);
+      return updated;
+    });
   };
 
   const updateActivity = (index: number, field: string, value: any) => {
     const arr = [...(formData.activities || [])];
     if (arr[index]) {
       arr[index] = { ...arr[index], [field]: value } as any;
-      setFormData(prev => ({ ...prev, activities: arr }));
+      setFormData(prev => {
+        const updated = { ...prev, activities: arr };
+        onSave(updated);
+        return updated;
+      });
     }
   };
 
   const removeActivity = (index: number) => {
-    setFormData(prev => ({ 
-      ...prev, 
-      activities: (prev.activities || []).filter((_, i) => i !== index) 
-    }));
+    setFormData(prev => {
+      const updated = { 
+        ...prev, 
+        activities: (prev.activities || []).filter((_, i) => i !== index) 
+      };
+      onSave(updated);
+      return updated;
+    });
   };
 
   // Announcements helpers
@@ -504,25 +605,242 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
       title: 'הודעה חדשה', 
       content: 'הזן את פרטי ההודעה כאן...' 
     };
-    setFormData(prev => ({ 
-      ...prev, 
-      announcements: [...(prev.announcements || []), newAnn] 
-    }));
+    setFormData(prev => {
+      const updated = { 
+        ...prev, 
+        announcements: [...(prev.announcements || []), newAnn] 
+      };
+      onSave(updated);
+      return updated;
+    });
   };
 
   const updateAnnouncement = (index: number, field: string, value: string) => {
     const arr = [...(formData.announcements || [])];
     if (arr[index]) {
       arr[index] = { ...arr[index], [field]: value };
-      setFormData(prev => ({ ...prev, announcements: arr }));
+      setFormData(prev => {
+        const updated = { ...prev, announcements: arr };
+        onSave(updated);
+        return updated;
+      });
     }
   };
 
   const removeAnnouncement = (index: number) => {
-    setFormData(prev => ({ 
-      ...prev, 
-      announcements: (prev.announcements || []).filter((_, i) => i !== index) 
+    setFormData(prev => {
+      const updated = { 
+        ...prev, 
+        announcements: (prev.announcements || []).filter((_, i) => i !== index) 
+      };
+      onSave(updated);
+      return updated;
+    });
+  };
+
+  const updateAnnouncementMultiple = (index: number, fields: Record<string, any>) => {
+    setFormData(prev => {
+      const arr = [...(prev.announcements || [])];
+      if (arr[index]) {
+        arr[index] = { ...arr[index], ...fields };
+      }
+      const updated = { ...prev, announcements: arr };
+      onSave(updated);
+      return updated;
+    });
+  };
+
+  const removeAnnouncementFile = (index: number) => {
+    setFormData(prev => {
+      const arr = [...(prev.announcements || [])];
+      if (arr[index]) {
+        const { fileData, orientation, scale, ...rest } = arr[index];
+        arr[index] = { ...rest, type: 'text', title: 'הודעה חדשה', content: '' } as any;
+      }
+      const updated = { ...prev, announcements: arr };
+      onSave(updated);
+      return updated;
+    });
+  };
+
+  const handleAnnouncementFileUpload = (index: number, annId: string, file: File) => {
+    setFileUploadStatus(prev => ({
+      ...prev,
+      [annId]: { stage: 'reading', progress: 5, fileName: file.name, fileSize: file.size }
     }));
+
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setFileUploadStatus(prev => ({
+        ...prev,
+        [annId]: { stage: 'idle', progress: 0, errorText: 'שגיאה בקריאת הקובץ' }
+      }));
+    };
+
+    reader.onload = async () => {
+      const fileDataResult = reader.result as string;
+      setFileUploadStatus(prev => ({
+        ...prev,
+        [annId]: { stage: 'uploading', progress: 15, fileName: file.name, fileSize: file.size }
+      }));
+
+      // Compress client-side if it's an image to bypass Firestore 1MB and localStorage 5MB limit
+      let finalBase64 = fileDataResult;
+      if (file.type.startsWith('image/')) {
+        try {
+          finalBase64 = await compressImageBase64(fileDataResult);
+        } catch (e) {
+          console.error("Compression failed, using original base64:", e);
+        }
+      }
+      const actualSize = finalBase64.startsWith('data:') 
+        ? Math.round((finalBase64.split(',')[1] || '').length * 0.75) 
+        : file.size;
+
+      let currentProgress = 15;
+      const interval = setInterval(() => {
+        currentProgress += Math.floor(Math.random() * 15) + 12;
+        if (currentProgress >= 90) {
+          clearInterval(interval);
+          currentProgress = 90;
+          setFileUploadStatus(prev => ({
+            ...prev,
+            [annId]: { stage: 'verifying', progress: 92, fileName: file.name, fileSize: actualSize }
+          }));
+
+          setTimeout(() => {
+            setFileUploadStatus(prev => ({
+              ...prev,
+              [annId]: { stage: 'success', progress: 100, fileName: file.name, fileSize: actualSize }
+            }));
+
+            // Save layout to announcements
+            updateAnnouncementMultiple(index, {
+              type: 'file',
+              title: file.name,
+              fileData: {
+                name: file.name,
+                type: file.type || 'application/octet-stream',
+                size: actualSize,
+                base64: finalBase64
+              }
+            });
+          }, 700);
+        } else {
+          setFileUploadStatus(prev => ({
+            ...prev,
+            [annId]: { ...prev[annId], progress: currentProgress }
+          }));
+        }
+      }, 120);
+    };
+
+    reader.readAsDataURL(file);
+  };
+
+  // Kiosk file reader
+  const handleKioskFileUpload = (file: File) => {
+    setKioskUploadStatus({ stage: 'reading', fileName: file.name });
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setKioskUploadStatus({ stage: 'idle', errorText: 'שגיאה בקריאת הקובץ קיוסק' });
+    };
+    reader.onload = async () => {
+      const resultBase64 = reader.result as string;
+      
+      let finalBase64 = resultBase64;
+      if (file.type.startsWith('image/')) {
+        try {
+          finalBase64 = await compressImageBase64(resultBase64);
+        } catch (e) {
+          console.error("Compression failed, using original base64:", e);
+        }
+      }
+      const actualSize = finalBase64.startsWith('data:') 
+        ? Math.round((finalBase64.split(',')[1] || '').length * 0.75) 
+        : file.size;
+
+      setKioskUploadStatus({ stage: 'success', fileName: file.name });
+      setFormData(prev => ({
+        ...prev,
+        kioskFile: {
+          name: file.name,
+          type: file.type || 'application/octet-stream',
+          size: actualSize,
+          base64: finalBase64
+        }
+      }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Sponsor file reader
+  const handleSponsorFileUpload = (file: File) => {
+    setShabbatSponsorUploadStatus({ stage: 'reading', fileName: file.name });
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setShabbatSponsorUploadStatus({ stage: 'idle', errorText: 'שגיאה בקריאת הקובץ נציב שבת' });
+    };
+    reader.onload = async () => {
+      const resultBase64 = reader.result as string;
+      
+      let finalBase64 = resultBase64;
+      if (file.type.startsWith('image/')) {
+        try {
+          finalBase64 = await compressImageBase64(resultBase64);
+        } catch (e) {
+          console.error("Compression failed, using original base64:", e);
+        }
+      }
+      const actualSize = finalBase64.startsWith('data:') 
+        ? Math.round((finalBase64.split(',')[1] || '').length * 0.75) 
+        : file.size;
+
+      setShabbatSponsorUploadStatus({ stage: 'success', fileName: file.name });
+      setFormData(prev => ({
+        ...prev,
+        shabbatSponsorFile: {
+          name: file.name,
+          type: file.type || 'application/octet-stream',
+          size: actualSize,
+          base64: finalBase64
+        }
+      }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Synagogue Banner direct file reader & compressor
+  const handleSynagogueBannerUpload = (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setBannerUploadStatus({ stage: 'idle', errorText: 'נא לבחור קובץ תמונה תקין (JPG, PNG, WebP)' });
+      return;
+    }
+    setBannerUploadStatus({ stage: 'reading', fileName: file.name });
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setBannerUploadStatus({ stage: 'idle', errorText: 'שגיאה בקריאת תמונת בית הכנסת' });
+    };
+    reader.onload = async () => {
+      try {
+        const resultBase64 = reader.result as string;
+        // Optimize & compress image to keep crisp resolution while maintaining lightweight storage
+        const finalBase64 = await compressImageBase64(resultBase64, 1920, 1080, 0.85);
+        const actualSize = finalBase64.startsWith('data:') 
+          ? Math.round((finalBase64.split(',')[1] || '').length * 0.75) 
+          : file.size;
+
+        setBannerUploadStatus({ stage: 'success', fileName: file.name, fileSize: actualSize });
+        setFormData(prev => ({
+          ...prev,
+          buildingImageUrl: finalBase64
+        }));
+      } catch (e) {
+        console.error("Banner image compression failed:", e);
+        setBannerUploadStatus({ stage: 'idle', errorText: 'שגיאה בעיבוד התמונה' });
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   // Memorials helpers
@@ -593,7 +911,7 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
       }));
     };
 
-    reader.onload = () => {
+    reader.onload = async () => {
       const fileDataResult = reader.result as string;
       
       // 2. Transition to uploading simulation
@@ -601,6 +919,19 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
         ...prev,
         [memorialId]: { stage: 'uploading', progress: 15, fileName: file.name, fileSize: file.size }
       }));
+
+      // Compress client-side if it's an image to bypass Firestore 1MB and localStorage 5MB limit
+      let finalBase64 = fileDataResult;
+      if (file.type.startsWith('image/')) {
+        try {
+          finalBase64 = await compressImageBase64(fileDataResult);
+        } catch (e) {
+          console.error("Compression failed, using original base64:", e);
+        }
+      }
+      const actualSize = finalBase64.startsWith('data:') 
+        ? Math.round((finalBase64.split(',')[1] || '').length * 0.75) 
+        : file.size;
 
       let currentProgress = 15;
       const interval = setInterval(() => {
@@ -612,14 +943,14 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
           // 3. Mark as verifying (extracting & optimizing)
           setFileUploadStatus(prev => ({
             ...prev,
-            [memorialId]: { stage: 'verifying', progress: 92, fileName: file.name, fileSize: file.size }
+            [memorialId]: { stage: 'verifying', progress: 92, fileName: file.name, fileSize: actualSize }
           }));
 
           // Complete within another 700ms
           setTimeout(() => {
             setFileUploadStatus(prev => ({
               ...prev,
-              [memorialId]: { stage: 'success', progress: 100, fileName: file.name, fileSize: file.size }
+              [memorialId]: { stage: 'success', progress: 100, fileName: file.name, fileSize: actualSize }
             }));
 
             // Actually save layout to memorials atomically
@@ -629,8 +960,8 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
               fileData: {
                 name: file.name,
                 type: file.type || 'application/octet-stream',
-                size: file.size,
-                base64: fileDataResult
+                size: actualSize,
+                base64: finalBase64
               }
             });
           }, 700);
@@ -763,7 +1094,7 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
               if (formData.adminBiometricEnabled) {
                 triggerBiometricScan('fingerprint', 'save');
               } else {
-                onSave(formData);
+                onSave(formData, true);
                 setShowSavedToast(true);
                 setTimeout(() => setShowSavedToast(false), 4500);
               }
@@ -834,9 +1165,9 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                 <input 
                   type="text"
                   name="city"
-                  value={formData.city}
-                  onChange={handleChange}
-                  className="bg-transparent text-[#ffd700] font-mono text-[10px] lg:text-xs tracking-widest uppercase font-black focus:outline-none w-24 text-center select-all border-0 p-0"
+                  value="מודיעין עילית"
+                  disabled={true}
+                  className="bg-transparent text-[#ffd700] font-mono text-[10px] lg:text-xs tracking-widest uppercase font-black focus:outline-none w-24 text-center cursor-not-allowed border-0 p-0 opacity-80"
                 />
               </div>
               <span className="text-xl lg:text-2xl animate-pulse">🕯️</span>
@@ -857,6 +1188,23 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                       : 'border border-dashed border-[#ffd700]/40 group-hover:bg-white/10 hover:border-amber-400 focus:border-amber-400 focus:bg-[#432d18]'
                   }`}
                   title={currentUser?.role === 'local' ? "אין הרשאה לערוך את שם בית הכנסת" : "שם בית הכנסת - לחץ לעריכה"}
+                />
+              </div>
+
+              <div className="w-full flex justify-center mt-1">
+                <input 
+                  type="text"
+                  name="associationName"
+                  value={formData.associationName || ''}
+                  onChange={handleChange}
+                  disabled={currentUser?.role === 'local'}
+                  placeholder="שם העמותה (כתובית לוח, למשל: שע״י עמותת שלהבת שמחה)"
+                  className={`bg-white/5 text-amber-100 font-mono text-[9px] md:text-[11px] font-black tracking-widest leading-none py-1.5 px-3 rounded-md text-center focus:outline-none w-full max-w-sm transition-all ${
+                    currentUser?.role === 'local'
+                      ? 'border border-transparent cursor-not-allowed opacity-80'
+                      : 'border border-dashed border-[#ffd700]/30 hover:bg-white/10 focus:border-amber-400 focus:bg-[#432d18]'
+                  }`}
+                  title={currentUser?.role === 'local' ? "אין הרשאה לערוך את שם העמותה" : "שם העמותה - לחץ לעריכה"}
                 />
               </div>
 
@@ -1004,7 +1352,7 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                                     type="number"
                                     value={prayer.offsetMinutes || 0}
                                     onChange={(e) => updateCustomPrayer(index, 'offsetMinutes', parseInt(e.target.value) || 0)}
-                                    className="bg-white/10 border border-white/5 text-slate-100 font-mono font-bold text-center rounded w-7 h-5 p-0"
+                                    className="bg-white/10 border border-white/5 text-slate-100 font-mono font-bold text-center rounded w-14 h-5 px-1"
                                     title="דקות לפני (-) או אחרי (+) הבסיס"
                                   />
                                   <span className="text-[8.5px] text-slate-400">דק'</span>
@@ -1196,7 +1544,7 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                                   type="number"
                                   value={act.offsetMinutes || 0}
                                   onChange={(e) => updateActivity(index, 'offsetMinutes', parseInt(e.target.value) || 0)}
-                                  className="bg-white/10 border border-white/5 text-slate-100 font-mono font-bold text-center rounded w-7 h-5 p-0"
+                                  className="bg-white/10 border border-white/5 text-slate-100 font-mono font-bold text-center rounded w-14 h-5 px-1"
                                 />
                                 <span className="text-[8.5px] text-slate-400 font-bold">דק'</span>
                               </div>
@@ -1244,16 +1592,28 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                                   );
                                 })}
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const isWeekdaysOnly = act.days && act.days.length === 5 && !act.days.includes(5) && !act.days.includes(6);
-                                  updateActivity(index, 'days', isWeekdaysOnly ? [] : [0, 1, 2, 3, 4]);
-                                }}
-                                className="text-[9px] text-[#ffd700] hover:underline px-1.5 py-0.5 bg-amber-500/10 rounded font-bold shrink-0"
-                              >
-                                {act.days && act.days.length === 5 && !act.days.includes(5) && !act.days.includes(6) ? 'בטל סינון' : 'חול א\'-ה\''}
-                              </button>
+                              <div className="flex gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const isWeekdaysOnly = act.days && act.days.length === 5 && !act.days.includes(5) && !act.days.includes(6);
+                                    updateActivity(index, 'days', isWeekdaysOnly ? [] : [0, 1, 2, 3, 4]);
+                                  }}
+                                  className="text-[9px] text-[#ffd700] hover:underline px-1.5 py-0.5 bg-amber-500/10 rounded font-bold shrink-0"
+                                >
+                                  {act.days && act.days.length === 5 && !act.days.includes(5) && !act.days.includes(6) ? 'בטל סינון' : 'חול א\'-ה\''}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const isShabbatOnly = act.days && act.days.length === 1 && act.days.includes(6);
+                                    updateActivity(index, 'days', isShabbatOnly ? [] : [6]);
+                                  }}
+                                  className="text-[9px] text-[#ffd700] hover:underline px-1.5 py-0.5 bg-amber-500/10 rounded font-bold shrink-0"
+                                >
+                                  {act.days && act.days.length === 1 && act.days.includes(6) ? 'בטל סינון' : 'שבת בלבד'}
+                                </button>
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -1291,38 +1651,265 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                     {(!formData.announcements || formData.announcements.length === 0) ? (
                       <div className="text-slate-400 text-center py-8 text-sm italic">אין הודעות רשומות כעת. לחץ + למטה.</div>
                     ) : (
-                      formData.announcements.map((ann, index) => (
-                        <div 
-                          key={ann.id} 
-                          className="border-r-4 border-amber-500 bg-white/5 rounded-l-xl p-2.5 space-y-1.5 relative group/ann text-right"
-                        >
-                          <div className="flex justify-between items-center gap-1.5">
-                            <button 
-                              type="button" 
-                              onClick={() => removeAnnouncement(index)}
-                              className="text-red-400 hover:text-red-500 hover:bg-white/10 p-1 rounded transition-colors shrink-0"
-                              title="מחק הודעה"
-                            >
-                              <Trash2 size={12} />
-                            </button>
+                      formData.announcements.map((ann, index) => {
+                        const isFile = ann.type === 'file';
+                        const uploadActive = fileUploadStatus[ann.id];
 
-                            <input 
-                              type="text"
-                              value={ann.title}
-                              onChange={(e) => updateAnnouncement(index, 'title', e.target.value)}
-                              className="bg-transparent border-b border-dashed border-white/10 text-amber-200 font-serif font-black text-xs md:text-sm focus:outline-none focus:border-amber-400 w-full p-0.5 hover:bg-white/5 rounded"
-                              placeholder="כותרת ההודעה"
-                            />
+                        // Format file size
+                        const formatSize = (bytes?: number) => {
+                          if (!bytes) return '';
+                          if (bytes < 1024) return `${bytes} B`;
+                          if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
+                          return `${(bytes / 1048576).toFixed(1)} MB`;
+                        };
+
+                        return (
+                          <div 
+                            key={ann.id} 
+                            className="border-r-4 border-amber-500 bg-white/5 rounded-l-xl p-2.5 space-y-1.5 relative group/ann text-right"
+                          >
+                            <div className="flex justify-between items-center gap-1.5">
+                              <button 
+                                type="button" 
+                                onClick={() => removeAnnouncement(index)}
+                                className="text-red-400 hover:text-red-500 hover:bg-white/10 p-1 rounded transition-colors shrink-0"
+                                title="מחק הודעה"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+
+                              {!isFile && (
+                                <input 
+                                  type="text"
+                                  value={ann.title}
+                                  onChange={(e) => updateAnnouncement(index, 'title', e.target.value)}
+                                  className="bg-transparent border-b border-dashed border-white/10 text-amber-200 font-serif font-black text-xs md:text-sm focus:outline-none focus:border-amber-400 w-full p-0.5 hover:bg-white/5 rounded"
+                                  placeholder="כותרת ההודעה"
+                                />
+                              )}
+
+                              {isFile && (
+                                <div className="text-emerald-300 font-bold text-xs select-none truncate flex-1 flex items-center justify-between gap-1">
+                                  <span>📎 מסמך: {ann.fileData?.name}</span>
+                                  <span className="font-mono text-[9px] text-[#ffd700] shrink-0 bg-amber-500/15 px-1.5 py-0.5 rounded border border-amber-500/20">
+                                    {formatSize(ann.fileData?.size)}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* If Upload Active */}
+                            {uploadActive && uploadActive.stage !== 'idle' && (
+                              <div className="bg-slate-900/90 border border-white/10 rounded-xl p-2 space-y-1">
+                                <div className="flex justify-between items-center text-[9px] font-bold text-slate-300">
+                                  <span>
+                                    {uploadActive.stage === 'reading' && '🔄 קורא קובץ...'}
+                                    {uploadActive.stage === 'uploading' && '⚡ מעלה קובץ...'}
+                                    {uploadActive.stage === 'verifying' && '🔍 מאמת ומבצע מעבד...'}
+                                    {uploadActive.stage === 'success' && '✨ הושלם בהצלחה!'}
+                                  </span>
+                                  <span className="font-mono">{uploadActive.progress}%</span>
+                                </div>
+                                <div className="w-full bg-slate-800 rounded-full h-1 overflow-hidden">
+                                  <div 
+                                    className="bg-amber-400 h-full transition-all duration-150" 
+                                    style={{ width: `${uploadActive.progress}%` }}
+                                  ></div>
+                                </div>
+                              </div>
+                            )}
+
+                            {isFile && ann.fileData && (
+                              <div className="bg-[#020b15]/60 border border-white/5 p-2 rounded-xl space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <button
+                                    type="button"
+                                    onClick={() => removeAnnouncementFile(index)}
+                                    className="px-2 py-0.5 rounded text-[9px] bg-red-500/15 hover:bg-red-500/25 text-red-300 font-bold border border-red-500/25 flex items-center gap-1 transition-all"
+                                  >
+                                    <span>🗑️ הסר קובץ</span>
+                                  </button>
+                                  
+                                  <div className="flex items-center gap-1 text-[9px] font-black text-slate-400">
+                                    <span>גילוי:</span>
+                                    <span className="text-emerald-300">פעיל</span>
+                                  </div>
+                                </div>
+
+                                {/* Controls: Rotation & PDF page display */}
+                                <div className="pt-2 border-t border-white/5 space-y-2">
+                                  {/* Rotation */}
+                                  <div className="flex items-center justify-between text-[10px]">
+                                    <span className="font-extrabold text-slate-300">סיבוב קובץ:</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const currentRotation = ann.rotation || 0;
+                                        const nextRotation = (currentRotation + 90) % 360;
+                                        updateAnnouncementMultiple(index, { rotation: nextRotation });
+                                      }}
+                                      className="px-3 py-1 text-[10px] font-black bg-amber-500 hover:bg-amber-400 text-slate-950 rounded flex items-center gap-1 transition-all"
+                                    >
+                                      <span>🔄 סובב 90°</span>
+                                      <span className="font-mono">({ann.rotation || 0}°)</span>
+                                    </button>
+                                  </div>
+
+                                  {/* Orientation Selection */}
+                                  <div className="flex items-center justify-between text-[10px] border-t border-white/5 pt-2">
+                                    <span className="font-extrabold text-slate-300">כיוון פריסת מסמך:</span>
+                                    <div className="flex border border-white/10 rounded overflow-hidden shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => updateAnnouncementMultiple(index, { orientation: 'portrait' })}
+                                        className={`px-2.5 py-0.5 text-[9px] font-black transition-all ${
+                                          (ann.orientation || 'portrait') === 'portrait'
+                                            ? 'bg-amber-500 text-slate-950 font-extrabold'
+                                            : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                                        }`}
+                                      >
+                                        לאורך 📄
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => updateAnnouncementMultiple(index, { orientation: 'landscape' })}
+                                        className={`px-2.5 py-0.5 text-[9px] font-black transition-all border-r border-white/10 ${
+                                          ann.orientation === 'landscape'
+                                            ? 'bg-amber-500 text-slate-950 font-extrabold'
+                                            : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                                        }`}
+                                      >
+                                        לרוחב 📺
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {/* Scale Adjuster Slider */}
+                                  <div className="flex flex-col gap-1 text-[10px] border-t border-white/5 pt-2">
+                                    <div className="flex items-center justify-between">
+                                      <span className="font-extrabold text-slate-300">רוחב כרטיס המודעה:</span>
+                                      <span className="text-amber-400 font-bold font-mono">{ann.scale || 100}%</span>
+                                    </div>
+                                    <input 
+                                      type="range"
+                                      min="40"
+                                      max="100"
+                                      step="5"
+                                      value={ann.scale || 100}
+                                      onChange={(e) => updateAnnouncementMultiple(index, { scale: parseInt(e.target.value) })}
+                                      className="w-full accent-amber-500 cursor-pointer h-1.5 bg-white/10 rounded-lg appearance-none"
+                                    />
+                                  </div>
+
+                                  {/* PDF Page Mode & Specific Page Controls for Announcements */}
+                                  {(ann.fileData.name.toLowerCase().endsWith('.pdf') || ann.fileData.type === 'application/pdf') && (
+                                    <div className="border-t border-white/5 pt-2 space-y-2">
+                                      <div className="flex items-center justify-between text-[10px]">
+                                        <span className="font-extrabold text-slate-300">הצגת מסמך PDF:</span>
+                                        <div className="flex border border-white/10 rounded overflow-hidden shrink-0">
+                                          <button
+                                            type="button"
+                                            onClick={() => updateAnnouncementMultiple(index, { pdfPageMode: 'all' })}
+                                            className={`px-2 py-0.5 text-[9px] font-black transition-all ${
+                                              ann.pdfPageMode !== 'single' 
+                                                ? 'bg-amber-500 text-slate-950 font-extrabold' 
+                                                : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                                              }`}
+                                          >
+                                            כל המסמך בגלילה
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => updateAnnouncementMultiple(index, { pdfPageMode: 'single' })}
+                                            className={`px-2 py-0.5 text-[9px] font-black transition-all border-r border-white/10 ${
+                                              ann.pdfPageMode === 'single' 
+                                                ? 'bg-amber-500 text-slate-950 font-extrabold' 
+                                                : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                                              }`}
+                                          >
+                                            עמוד ספציפי 📄
+                                          </button>
+                                        </div>
+                                      </div>
+
+                                      {ann.pdfPageMode === 'single' && (
+                                        <div className="flex items-center justify-between gap-1.5 bg-white/5 p-1.5 rounded-lg border border-white/5">
+                                          <span className="text-[9px] font-extrabold text-slate-300">הצג עמוד מספר:</span>
+                                          <input 
+                                            type="number"
+                                            min="1"
+                                            value={ann.pdfSpecificPage || 1}
+                                            onChange={(e) => updateAnnouncementMultiple(index, { pdfSpecificPage: Math.max(1, parseInt(e.target.value) || 1) })}
+                                            className="w-16 bg-slate-900 border border-white/10 text-white px-2 py-0.5 rounded text-[10px] font-black text-center focus:outline-none focus:border-amber-400"
+                                          />
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
+                            {!isFile && (
+                              <div className="space-y-1.5 text-right">
+                                <textarea 
+                                  value={ann.content || ''}
+                                  onChange={(e) => updateAnnouncement(index, 'content', e.target.value)}
+                                  className="bg-white/5 border border-dashed border-white/5 p-1 text-slate-300 text-[10px] md:text-xs leading-relaxed font-semibold w-full focus:outline-none focus:border-amber-400 resize-none h-12 hover:bg-white/10 rounded"
+                                  placeholder="תוכן ההודעה המלא..."
+                                />
+
+                                {/* Drag and drop upload for announcements */}
+                                <div 
+                                  onDragOver={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    e.currentTarget.classList.add('border-amber-400', 'bg-amber-500/10');
+                                  }}
+                                  onDragLeave={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    e.currentTarget.classList.remove('border-amber-400', 'bg-amber-500/10');
+                                  }}
+                                  onDrop={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    e.currentTarget.classList.remove('border-amber-400', 'bg-amber-500/10');
+                                    const files = e.dataTransfer.files;
+                                    if (files && files.length > 0) {
+                                      handleAnnouncementFileUpload(index, ann.id, files[0]);
+                                    }
+                                  }}
+                                  onClick={() => {
+                                    document.getElementById(`file-input-ann-${ann.id}`)?.click();
+                                  }}
+                                  className="relative py-2 px-3 border border-dashed border-slate-600 hover:border-amber-400 hover:bg-white/5 rounded-xl text-center cursor-pointer transition-all flex flex-col items-center justify-center gap-0.5 select-none"
+                                >
+                                  <input 
+                                    id={`file-input-ann-${ann.id}`}
+                                    type="file" 
+                                    accept=".pdf,.doc,.docx,.ppt,.pptx,image/*"
+                                    onChange={(e) => {
+                                      const files = e.target.files;
+                                      if (files && files.length > 0) {
+                                        handleAnnouncementFileUpload(index, ann.id, files[0]);
+                                      }
+                                    }}
+                                    className="hidden"
+                                  />
+                                  <span className="text-base">📁</span>
+                                  <span className="text-[10px] font-black text-amber-200 leading-tight">
+                                    העלה קובץ / גרור לכאן
+                                  </span>
+                                  <span className="text-[8px] text-slate-400 leading-none">
+                                    PDF, תמונות, WORD, מצגות
+                                  </span>
+                                </div>
+                              </div>
+                            )}
                           </div>
-
-                          <textarea 
-                            value={ann.content || ''}
-                            onChange={(e) => updateAnnouncement(index, 'content', e.target.value)}
-                            className="bg-white/5 border border-dashed border-white/5 p-1 text-slate-300 text-[10px] md:text-xs leading-relaxed font-semibold w-full focus:outline-none focus:border-amber-400 resize-none h-12 hover:bg-white/10 rounded"
-                            placeholder="תוכן ההודעה המלא..."
-                          />
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 </div>
@@ -1347,10 +1934,10 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                   <div className="pt-3 pb-2 text-center border-b border-stone-200/50 flex flex-col items-center shrink-0">
                     <span className="text-2xl mb-0.5 select-none">📜</span>
                     <h3 className="text-stone-900 font-serif font-black text-base lg:text-lg tracking-wide leading-none">
-                      הודעות הכולל
+                      הודעות הכוללים
                     </h3>
                     <span className="text-[8.5px] bg-amber-700/15 text-amber-900 font-extrabold px-3.5 py-0.5 rounded-full mt-1.5 tracking-wider uppercase select-none">
-                      לוח אירועים שבועי
+                      לוח אירועים ועדכונים
                     </span>
                   </div>
                   
@@ -1475,8 +2062,8 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                                 : 'bg-white border-stone-200 text-stone-900 shadow-sm'
                             }`}
                           >
-                            <div className="flex justify-between items-center select-none pb-1.5 border-b border-stone-100">
-                              <div className="flex items-center gap-1.5">
+                            <div className="flex justify-between items-center select-none pb-1.5 border-b border-stone-100 gap-2">
+                              <div className="flex items-center gap-1.5 shrink-0">
                                 <button 
                                   type="button" 
                                   onClick={() => removeMemorial(index)}
@@ -1489,6 +2076,20 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                                 <span className="text-[9px] font-black text-stone-600 bg-stone-100 px-2 py-0.5 rounded-full">
                                   {isFile ? 'קובץ מצולם' : 'בלוק טקסט'}
                                 </span>
+                              </div>
+
+                              <div className="flex items-center gap-1 min-w-0 flex-1 justify-end">
+                                <span className="text-[9px] font-bold text-stone-500 shrink-0">שיוך:</span>
+                                <select
+                                  value={mem.kollelHeaderType || 'none'}
+                                  onChange={(e) => updateMemorial(index, 'kollelHeaderType', e.target.value)}
+                                  className="bg-white/80 border border-stone-300 text-stone-900 text-[9px] py-0.5 px-1 rounded font-black outline-none cursor-pointer max-w-[124px] truncate"
+                                >
+                                  <option value="none">ללא כותרת ❌</option>
+                                  <option value="default">מותאם אישית 📜</option>
+                                  <option value="beer_naomi">כולל באר נעמי 📜</option>
+                                  <option value="torat_hashem">כולל אור התורה 📜</option>
+                                </select>
                               </div>
                             </div>
 
@@ -1539,51 +2140,66 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                                     </button>
                                   </div>
 
-                                  {/* Orientation */}
+                                  {/* Rotation control for memorials */}
                                   <div className="flex items-center justify-between">
-                                    <span className="text-xs font-black text-stone-700">כיוון תצוגה:</span>
-                                    <div className="flex border border-stone-300 rounded-lg overflow-hidden shrink-0">
-                                      <button
-                                        type="button"
-                                        onClick={() => updateMemorial(index, 'orientation', 'landscape')}
-                                        className={`px-3 py-1 text-xs font-black transition-all ${
-                                          mem.orientation === 'landscape' 
-                                            ? 'bg-amber-600 text-white font-extrabold' 
-                                            : 'bg-white text-stone-600 hover:bg-stone-50'
-                                        }`}
-                                      >
-                                        לרוחב ↔️
-                                      </button>
+                                    <span className="text-xs font-black text-stone-700">סיבוב קובץ:</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const currentRotation = mem.rotation || 0;
+                                        const nextRotation = (currentRotation + 90) % 360;
+                                        updateMemorial(index, 'rotation', nextRotation);
+                                      }}
+                                      className="px-3 py-1.5 text-xs font-black bg-amber-600 hover:bg-amber-500 text-white rounded-lg flex items-center gap-1 transition-all"
+                                    >
+                                      <span>🔄 סובב 90°</span>
+                                      <span className="font-mono font-bold">({mem.rotation || 0}°)</span>
+                                    </button>
+                                  </div>
+
+                                  {/* Orientation selection for memorials */}
+                                  <div className="flex items-center justify-between border-t border-stone-200/60 pt-3">
+                                    <span className="text-xs font-black text-stone-700">כיוון פריסת מסמך:</span>
+                                    <div className="flex border border-stone-300 rounded-lg overflow-hidden shrink-0 bg-white">
                                       <button
                                         type="button"
                                         onClick={() => updateMemorial(index, 'orientation', 'portrait')}
-                                        className={`px-3 py-1 text-xs font-black transition-all border-r border-stone-300 ${
-                                          mem.orientation !== 'landscape' 
-                                            ? 'bg-amber-600 text-white font-extrabold' 
-                                            : 'bg-white text-stone-600 hover:bg-stone-50'
+                                        className={`px-2.5 py-1 text-[11px] font-black transition-all ${
+                                          (mem.orientation || 'portrait') === 'portrait'
+                                            ? 'bg-amber-600 text-white font-extrabold'
+                                            : 'text-stone-600 hover:bg-stone-50'
                                         }`}
                                       >
-                                        לאורך ↕️
+                                        לאורך 📄
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => updateMemorial(index, 'orientation', 'landscape')}
+                                        className={`px-2.5 py-1 text-[11px] font-black transition-all border-r border-stone-300 ${
+                                          mem.orientation === 'landscape'
+                                            ? 'bg-amber-600 text-white font-extrabold'
+                                            : 'text-stone-600 hover:bg-stone-50'
+                                        }`}
+                                      >
+                                        לרוחב 📺
                                       </button>
                                     </div>
                                   </div>
 
-                                  {/* Adjust scale/size */}
-                                  <div className="space-y-1">
-                                    <div className="flex justify-between items-center text-xs font-black text-stone-700">
-                                      <span>התאמת גודל (קנה מידה):</span>
-                                      <span className="font-mono font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200/30">
-                                        {mem.scale || 100}%
-                                      </span>
+                                  {/* Scale adjuster slider for memorials */}
+                                  <div className="flex flex-col gap-1 border-t border-stone-200/60 pt-3">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-xs font-black text-stone-700">רוחב כרטיס המודעה:</span>
+                                      <span className="text-amber-700 font-extrabold font-mono text-xs">{mem.scale || 100}%</span>
                                     </div>
                                     <input 
                                       type="range"
                                       min="40"
-                                      max="160"
+                                      max="100"
                                       step="5"
                                       value={mem.scale || 100}
                                       onChange={(e) => updateMemorial(index, 'scale', parseInt(e.target.value))}
-                                      className="w-full accent-amber-650 cursor-ew-resize h-1.5 bg-stone-200 rounded-lg appearance-none"
+                                      className="w-full accent-amber-600 cursor-pointer h-1.5 bg-stone-200 rounded-lg appearance-none"
                                     />
                                   </div>
 
@@ -1885,15 +2501,15 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                             </div>
                             <button
                               type="button"
-                              onClick={() => setFormData(prev => ({ ...prev, localDatabaseOnly: !(prev.localDatabaseOnly === false) }))}
+                              onClick={() => setFormData(prev => ({ ...prev, localDatabaseOnly: !prev.localDatabaseOnly }))}
                               className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                                formData.localDatabaseOnly !== false ? 'bg-emerald-500' : 'bg-slate-700'
+                                formData.localDatabaseOnly ? 'bg-emerald-500' : 'bg-slate-700'
                               }`}
-                              style={{ backgroundColor: formData.localDatabaseOnly !== false ? '#10b981' : '#475569' }}
+                              style={{ backgroundColor: formData.localDatabaseOnly ? '#10b981' : '#475569' }}
                             >
                               <span
                                 className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-slate-950 shadow ring-0 transition duration-200 ease-in-out ${
-                                  formData.localDatabaseOnly !== false ? '-translate-x-5' : 'translate-x-0'
+                                  formData.localDatabaseOnly ? '-translate-x-5' : 'translate-x-0'
                                 }`}
                               />
                             </button>
@@ -1920,9 +2536,9 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                               <input 
                                 type="text" 
                                 name="city"
-                                value={formData.city}
-                                onChange={handleChange}
-                                className="w-full bg-slate-900 border border-white/10 rounded-lg text-xs p-2.5 text-white font-bold"
+                                value="מודיעין עילית"
+                                disabled={true}
+                                className="w-full bg-slate-900/50 border border-white/10 rounded-lg text-xs p-2.5 text-slate-400 font-bold cursor-not-allowed cursor-not-allowed opacity-80"
                                 placeholder="מודיעין עילית"
                               />
                             </div>
@@ -2034,78 +2650,22 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                                 </label>
 
                                 {formData.adminBiometricEnabled && (
-                                  <motion.div 
-                                    initial={{ opacity: 0, height: 0 }}
-                                    animate={{ opacity: 1, height: 'auto' }}
-                                    className="mt-2.5 pt-2.5 border-t border-white/5 space-y-2.5 text-right"
-                                  >
-                                    <label className="flex items-start gap-2 cursor-pointer select-none">
-                                      <input 
-                                        type="checkbox" 
-                                        checked={!!formData.adminBiometricRequireHardware}
-                                        onChange={(e) => setFormData(p => ({ ...p, adminBiometricRequireHardware: e.target.checked }))}
-                                        className="w-3.5 h-3.5 mt-0.5 bg-slate-900 border border-white/10 text-amber-500 focus:ring-amber-500 rounded"
-                                      />
-                                      <div className="text-right">
-                                        <span className="block text-[11px] text-white font-bold leading-tight">דרוש המצאות חומרה ביומטרית פיזית (מחייב בדיקת תקינות התקן)</span>
-                                        <span className="block text-[8px] text-rose-350 leading-normal">אם מסומן, המערכת תבצע סריקה אלקטרונית חומרתית. במידה ולא מזוהה חיישן פיזי, תיחסם אפשרות הגישה הביומטרית לחלוטין.</span>
-                                      </div>
-                                    </label>
-
-                                    {formData.adminBiometricRequireHardware && (
-                                      <motion.div 
-                                        initial={{ opacity: 0, x: -10 }}
-                                        animate={{ opacity: 1, x: 0 }}
-                                        className="p-2 bg-slate-950/40 rounded border border-white/5 space-y-1"
-                                      >
-                                        <label className="block text-[9px] text-amber-400 font-bold mb-1">מדמה נוכחות חומרתית במכשיר (לבדיקת שגיאות וחסימות):</label>
-                                        <div className="grid grid-cols-2 gap-1.5">
-                                          <button
-                                            type="button"
-                                            onClick={() => setFormData(p => ({ ...p, adminBiometricDeviceSupportedSimulated: true }))}
-                                            className={`py-1 text-[9px] font-black rounded border transition-all ${
-                                              formData.adminBiometricDeviceSupportedSimulated !== false
-                                                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 font-bold shadow-sm'
-                                                : 'bg-slate-900/40 border-white/5 text-slate-400 hover:text-white'
-                                            }`}
-                                          >
-                                            תקין (מדמה חומרה זמינה)
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => setFormData(p => ({ ...p, adminBiometricDeviceSupportedSimulated: false }))}
-                                            className={`py-1 text-[9px] font-black rounded border transition-all ${
-                                              formData.adminBiometricDeviceSupportedSimulated === false
-                                                ? 'bg-rose-500/10 border-rose-500/30 text-rose-400 font-bold shadow-sm'
-                                                : 'bg-slate-900/40 border-white/5 text-slate-400 hover:text-white'
-                                            }`}
-                                          >
-                                            שגיאה (ללא חומרה/סורק)
-                                          </button>
-                                        </div>
-                                      </motion.div>
+                                  <div className="mt-2.5 pt-2.5 border-t border-white/5 space-y-1.5 text-right">
+                                    <div className="flex items-center justify-between text-[11px] font-bold">
+                                      <span className="text-slate-400">חומרה במכשיר הנוכחי:</span>
+                                      {isDeviceBiometricSupported ? (
+                                        <span className="text-emerald-400 font-extrabold px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-[9px]">נתמך לחלוטין ✓</span>
+                                      ) : (
+                                        <span className="text-stone-400 font-extrabold px-2 py-0.5 rounded bg-stone-500/10 border border-stone-500/20 text-[9px] select-none opacity-60">חומרה לא זוהתה 🚫</span>
+                                      )}
+                                    </div>
+                                    {!isDeviceBiometricSupported && (
+                                      <p className="text-[8.5px] text-stone-400 leading-normal">
+                                        הדפדפן או המערכת במכשיר זה אינם מדווחים על סורק ביומטרי פיזי זמין. פנל ההתחברות יציג אופציית זיהוי זו כמנוטרלת (באפור) בהתאם לתנאי המכשיר.
+                                      </p>
                                     )}
-                                  </motion.div>
+                                  </div>
                                 )}
-
-                                <div className="flex gap-2 pt-1 border-t border-white/5 bg-slate-950/20 rounded-b p-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => triggerBiometricScan('fingerprint', 'test')}
-                                    className="flex-1 py-1 px-2.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/20 rounded-lg text-[9px] font-black tracking-wide transition-all flex items-center justify-center gap-1 active:scale-95"
-                                  >
-                                    <Fingerprint size={11} />
-                                    <span>הדמיית טביעת אצבע 🔍</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => triggerBiometricScan('retina', 'test')}
-                                    className="flex-1 py-1 px-2.5 bg-teal-500/10 hover:bg-teal-500/20 text-teal-300 border border-teal-500/20 rounded-lg text-[9px] font-black tracking-wide transition-all flex items-center justify-center gap-1 active:scale-95"
-                                  >
-                                    <Eye size={11} />
-                                    <span>הדמיית סריקת רשתית ⚡</span>
-                                  </button>
-                                </div>
                               </div>
                             </div>
                           </div>
@@ -2114,8 +2674,181 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
 
                       {/* Additional UI details (Logo, Backdrops, Scales) */}
                       <div>
-                        <h3 className="text-[#ffd700] text-xs font-black uppercase tracking-wider mb-2">🖥️ התאמה ויזואלית של הריבועים והתמונה</h3>
-                        <div className="bg-white/5 p-4 rounded-xl border border-white/5 gap-4 grid grid-cols-2">
+                        <h3 className="text-[#ffd700] text-xs font-black uppercase tracking-wider mb-2">🖥️ התאמה ויזואלית של לוח בית הכנסת והמבנה</h3>
+                        <div className="bg-white/5 p-4 rounded-xl border border-white/5 gap-4 grid grid-cols-1 md:grid-cols-2">
+                          
+                          {/* Building Banner Image Direct Upload & Configuration */}
+                          <div className="md:col-span-2 bg-gradient-to-b from-slate-900/90 to-slate-950/90 p-4 rounded-2xl border-2 border-amber-500/30 space-y-3.5 shadow-xl">
+                            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-1.5 border-b border-amber-500/20 pb-2">
+                              <div>
+                                <h4 className="text-sm text-amber-300 font-serif font-black flex items-center gap-2">
+                                  <span>🏛️</span>
+                                  <span>העלאה ישירה של תמונת בית הכנסת / באנר עליון</span>
+                                </h4>
+                                <p className="text-[11px] text-slate-400 font-normal">
+                                  העלה ישירות קובץ תמונה מלא מהמחשב — התמונה תישמר ותיכנס אוטומטית למבנה לוח בית הכנסת
+                                </p>
+                              </div>
+                              {formData.buildingImageUrl && (
+                                <span className="bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-bold px-2.5 py-0.5 rounded-full shrink-0">
+                                  {formData.buildingImageUrl.startsWith('data:') ? '⚡ תמונה שהועלתה ישירות' : '🌐 תמונה מקושרת'}
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Direct Drag & Drop / File Upload Box */}
+                            <div 
+                              onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                const file = e.dataTransfer.files?.[0];
+                                if (file) handleSynagogueBannerUpload(file);
+                              }}
+                              onClick={() => {
+                                document.getElementById('synagogue-banner-input')?.click();
+                              }}
+                              className="border-2 border-dashed border-amber-400/40 hover:border-amber-400 bg-amber-500/5 hover:bg-amber-500/10 transition-all rounded-xl p-4 md:p-5 flex flex-col items-center justify-center text-center cursor-pointer group select-none"
+                            >
+                              <input 
+                                type="file" 
+                                accept="image/*"
+                                id="synagogue-banner-input"
+                                className="hidden" 
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (file) handleSynagogueBannerUpload(file);
+                                }}
+                              />
+                              
+                              <div className="w-12 h-12 rounded-full bg-amber-500/20 text-[#ffd700] flex items-center justify-center text-2xl mb-2 group-hover:scale-110 group-hover:bg-amber-500/30 transition-all">
+                                📷
+                              </div>
+                              <span className="text-xs md:text-sm font-black text-amber-200 group-hover:text-amber-100">
+                                לחץ כאן לבחירת תמונת בית הכנסת מהמחשב או גרור קובץ לכאן
+                              </span>
+                              <span className="text-[10px] text-slate-400 mt-1 font-sans">
+                                תומך בקבצי תמונה (JPG, PNG, WEBP) באיכות מלאה עם דחיסה וטעינה מהירה
+                              </span>
+
+                              {bannerUploadStatus.stage === 'reading' && (
+                                <div className="mt-3 text-xs text-amber-300 font-bold animate-pulse flex items-center gap-1.5 bg-amber-500/20 px-3 py-1 rounded-lg">
+                                  <span>⏳</span>
+                                  <span>מעבד ודוחס את תמונת בית הכנסת... אנא המתן</span>
+                                </div>
+                              )}
+
+                              {bannerUploadStatus.errorText && (
+                                <div className="mt-3 text-xs text-red-400 font-bold flex items-center gap-1.5 bg-red-500/10 border border-red-500/30 px-3 py-1 rounded-lg">
+                                  <span>⚠️</span>
+                                  <span>{bannerUploadStatus.errorText}</span>
+                                </div>
+                              )}
+
+                              {bannerUploadStatus.stage === 'success' && (
+                                <div className="mt-3 text-xs text-emerald-400 font-bold flex items-center gap-1.5 bg-emerald-500/10 border border-emerald-500/30 px-3 py-1 rounded-lg">
+                                  <span>✅</span>
+                                  <span>התמונה הועלתה בהצלחה ({bannerUploadStatus.fileName}{bannerUploadStatus.fileSize ? ` · ${(bannerUploadStatus.fileSize / 1024).toFixed(1)} KB` : ''})</span>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Active Image Preview & Actions */}
+                            {formData.buildingImageUrl && (
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[11px] font-bold text-slate-300">תצוגה מקדימה פעילה בלוח:</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setFormData(prev => ({ ...prev, buildingImageUrl: '/synagogue_banner.jpg' }));
+                                      setBannerUploadStatus({ stage: 'idle' });
+                                    }}
+                                    className="text-[10px] text-red-400 hover:text-red-300 font-bold underline"
+                                  >
+                                    אפס לתמונת ברירת מחדל
+                                  </button>
+                                </div>
+
+                                <div className="h-32 md:h-36 rounded-xl overflow-hidden border border-amber-500/40 relative shadow-inner">
+                                  <img 
+                                    src={formData.buildingImageUrl} 
+                                    alt="תצוגת בית הכנסת" 
+                                    className="w-full h-full object-cover object-center"
+                                    onError={(e) => {
+                                      (e.target as HTMLImageElement).src = '/synagogue_banner.jpg';
+                                    }}
+                                  />
+                                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex items-end justify-between p-2.5">
+                                    <span className="text-[10px] text-amber-300 font-mono font-bold truncate max-w-[70%]">
+                                      {formData.buildingImageUrl.startsWith('data:') 
+                                        ? 'תמונה הועלתה ישירות (נשמרת במבנה הלוח)' 
+                                        : formData.buildingImageUrl}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => document.getElementById('synagogue-banner-input')?.click()}
+                                      className="px-2.5 py-1 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[10px] rounded-lg shadow active:scale-95 transition-all"
+                                    >
+                                      החלף תמונה
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Quick Built-in Presets */}
+                            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/5">
+                              <span className="text-[10px] text-slate-400 font-semibold">תמונות מאגר מובנות:</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormData(prev => ({ ...prev, buildingImageUrl: '/synagogue_banner.jpg' }));
+                                  setBannerUploadStatus({ stage: 'idle' });
+                                }}
+                                className="px-2.5 py-1 bg-white/5 hover:bg-white/10 border border-white/10 hover:border-amber-400/40 rounded-lg text-[10px] text-amber-200 font-bold transition-all"
+                              >
+                                🌅 באנר פנורמי מקורי (/synagogue_banner.jpg)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormData(prev => ({ ...prev, buildingImageUrl: '/synagogue_building.jpg' }));
+                                  setBannerUploadStatus({ stage: 'idle' });
+                                }}
+                                className="px-2.5 py-1 bg-white/5 hover:bg-white/10 border border-white/10 hover:border-amber-400/40 rounded-lg text-[10px] text-amber-200 font-bold transition-all"
+                              >
+                                🏛️ חזית הבניין המלאה (/synagogue_building.jpg)
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Header Supertitle */}
+                          <div>
+                            <label className="block text-[10px] text-slate-400 font-bold mb-1">כותרת עליונה מעל שם בית הכנסת</label>
+                            <input 
+                              type="text" 
+                              name="headerSuperTitle"
+                              value={formData.headerSuperTitle || ''}
+                              onChange={handleChange}
+                              className="w-full bg-slate-900 border border-white/10 rounded-lg text-xs p-2.5 text-white"
+                              placeholder="מודיעין עילית"
+                            />
+                          </div>
+
+                          {/* Clock Header */}
+                          <div>
+                            <label className="block text-[10px] text-slate-400 font-bold mb-1">כותרת שעון עליון</label>
+                            <input 
+                              type="text" 
+                              name="clockHeaderTitle"
+                              value={formData.clockHeaderTitle || ''}
+                              onChange={handleChange}
+                              className="w-full bg-slate-900 border border-white/10 rounded-lg text-xs p-2.5 text-white"
+                              placeholder="הלכות השכם יום"
+                            />
+                          </div>
+
                           <div>
                             <label className="block text-[10px] text-slate-400 font-bold mb-1">תמונת רקע של דף הברוכים הבאים (URL)</label>
                             <input 
@@ -2124,7 +2857,7 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                               value={formData.welcomeImageUrl || ''}
                               onChange={handleChange}
                               className="w-full bg-slate-900 border border-white/10 rounded-lg text-xs p-2.5 text-white"
-                              placeholder="מזהה תמונת הרקע היפה"
+                              placeholder="/synagogue_building.jpg"
                             />
                           </div>
 
@@ -2194,6 +2927,426 @@ export default function AdminPanel({ settings, onSave, onClose, fullScreen }: Ad
                               }`}
                             />
                           </button>
+                        </div>
+                      </div>
+
+                      {/* Fullscreen Kiosk Mode Section */}
+                      <div>
+                        <h3 className="text-[#ffd700] text-xs font-black uppercase tracking-wider mb-2">🖥️ מצב קיוסק - הצגת פוסטר / קובץ במסך מלא</h3>
+                        <div className="bg-white/5 p-4 rounded-xl border border-white/5 space-y-4">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <h4 className="text-xs font-black text-white">הפעל מעברון קיוסק במסך מלא</h4>
+                              <p className="text-[10px] text-slate-400">מציג קובץ (תמונה, וורד, PDF, מצגת) במחזוריות מעל כל המסך</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setFormData(prev => ({ ...prev, enableKioskOverlay: !prev.enableKioskOverlay }))}
+                              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                                formData.enableKioskOverlay ? 'bg-amber-500' : 'bg-slate-700'
+                              }`}
+                            >
+                              <span
+                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-slate-950 shadow ring-0 transition duration-200 ease-in-out ${
+                                  formData.enableKioskOverlay ? '-translate-x-5' : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+                          </div>
+
+                          {formData.enableKioskOverlay && (
+                            <div className="space-y-4 pt-2 border-t border-white/5">
+                              {/* File Uploader */}
+                              <div>
+                                <label className="block text-[10px] text-slate-400 font-bold mb-1">העלה קובץ קיוסק (תמונה/וורד/PDF/מצגת)</label>
+                                <div 
+                                  onDragOver={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    e.currentTarget.classList.add('border-amber-500', 'bg-amber-500/10');
+                                  }}
+                                  onDragLeave={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    e.currentTarget.classList.remove('border-amber-500', 'bg-amber-500/10');
+                                  }}
+                                  onDrop={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    e.currentTarget.classList.remove('border-amber-500', 'bg-amber-500/10');
+                                    const files = e.dataTransfer.files;
+                                    if (files && files.length > 0) {
+                                      handleKioskFileUpload(files[0]);
+                                    }
+                                  }}
+                                  onClick={() => {
+                                    document.getElementById('kiosk-file-input')?.click();
+                                  }}
+                                  className="flex items-center gap-3 bg-white/5 p-3 rounded-lg border border-dashed border-white/10 hover:border-amber-500 hover:bg-white/10 transition-all cursor-pointer select-none"
+                                >
+                                  <input 
+                                    type="file" 
+                                    accept=".jpg,.jpeg,.png,.pdf,.docx,.doc,.ppt,.pptx"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) handleKioskFileUpload(file);
+                                    }}
+                                    className="hidden" 
+                                    id="kiosk-file-input"
+                                  />
+                                  <div className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-[10px] px-3 py-1.5 rounded transition-colors shrink-0">
+                                    בחר קובץ
+                                  </div>
+                                  <div className="flex-1 min-w-0" onClick={(e) => e.stopPropagation()}>
+                                    {formData.kioskFile ? (
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[10px] text-white font-mono truncate" dir="ltr">
+                                          {formData.kioskFile.name} ({(formData.kioskFile.size / 1024).toFixed(1)} KB)
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setFormData(prev => ({ ...prev, kioskFile: null }));
+                                          }}
+                                          className="text-red-400 hover:text-red-500 text-[9px] font-bold shrink-0"
+                                        >
+                                          הסר קובץ
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <span className="text-[10px] text-slate-400 italic">גרור לכאן קובץ או לחץ לבחירה</span>
+                                    )}
+                                  </div>
+                                </div>
+                                {kioskUploadStatus.stage === 'reading' && (
+                                  <div className="text-[9px] text-amber-300 font-bold mt-1">טוען קובץ... ⌛</div>
+                                )}
+                                {kioskUploadStatus.errorText && (
+                                  <div className="text-[9px] text-red-400 font-bold mt-1">{kioskUploadStatus.errorText}</div>
+                                )}
+                              </div>
+
+                              {/* Configurations */}
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="block text-[10px] text-slate-400 font-bold mb-1">משך זמן תצוגה (שניות)</label>
+                                  <input 
+                                    type="number"
+                                    min={5}
+                                    value={formData.kioskDuration || 15}
+                                    onChange={(e) => setFormData(prev => ({ ...prev, kioskDuration: parseInt(e.target.value) || 15 }))}
+                                    className="bg-slate-900 border border-white/5 text-white font-mono font-bold text-xs rounded p-1.5 w-full"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] text-slate-400 font-bold mb-1">תדירות הופעה (בשניות)</label>
+                                  <input 
+                                    type="number"
+                                    min={10}
+                                    value={formData.kioskInterval || 60}
+                                    onChange={(e) => setFormData(prev => ({ ...prev, kioskInterval: parseInt(e.target.value) || 60 }))}
+                                    className="bg-slate-900 border border-white/5 text-white font-mono font-bold text-xs rounded p-1.5 w-full"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Shabbat Clock Section */}
+                      <div>
+                        <h3 className="text-[#ffd700] text-xs font-black uppercase tracking-wider mb-2">🕰️ שעון שבת - כיבוי אוטומטי של המסך</h3>
+                        <div className="bg-white/5 p-4 rounded-xl border border-white/5 space-y-4">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <h4 className="text-xs font-black text-white">הפעל מצב שעון שבת</h4>
+                              <p className="text-[10px] text-slate-400">מאפשר הגדרת ימים ושעות קבועים בהם המסך ייכבה לחלוטין לחיסכון בחשמל ושמירת קדושה</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setFormData(prev => ({ ...prev, enableShabbatClock: !prev.enableShabbatClock }))}
+                              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                                formData.enableShabbatClock ? 'bg-amber-500' : 'bg-slate-700'
+                              }`}
+                            >
+                              <span
+                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-slate-950 shadow ring-0 transition duration-200 ease-in-out ${
+                                  formData.enableShabbatClock ? '-translate-x-5' : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+                          </div>
+
+                          {formData.enableShabbatClock && (
+                            <div className="space-y-4 pt-3 border-t border-white/5">
+                              {/* Create Clock Event Form */}
+                              <div className="bg-white/5 p-3 rounded-lg border border-white/5 space-y-3">
+                                <h4 className="text-[10px] font-black text-amber-300">הוספת חלון כיבוי חדש:</h4>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
+                                  <div>
+                                    <label className="block text-[9px] text-slate-400 font-bold mb-1">יום בשבוע</label>
+                                    <select 
+                                      value={newClockDay}
+                                      onChange={(e) => setNewClockDay(parseInt(e.target.value))}
+                                      className="bg-slate-900 border border-white/5 text-white text-[10px] rounded p-1.5 w-full outline-none focus:ring-0"
+                                    >
+                                      <option value={0}>יום ראשון</option>
+                                      <option value={1}>יום שני</option>
+                                      <option value={2}>יום שלישי</option>
+                                      <option value={3}>יום רביעי</option>
+                                      <option value={4}>יום חמישי</option>
+                                      <option value={5}>יום שישי</option>
+                                      <option value={6}>יום שבת</option>
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label className="block text-[9px] text-slate-400 font-bold mb-1">שעת התחלת כיבוי</label>
+                                    <input 
+                                      type="time"
+                                      value={newClockStart}
+                                      onChange={(e) => setNewClockStart(e.target.value)}
+                                      className="bg-slate-900 border border-white/5 text-white font-mono text-[10px] rounded p-1.5 w-full outline-none"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[9px] text-slate-400 font-bold mb-1">שעת סיום וחזרה</label>
+                                    <input 
+                                      type="time"
+                                      value={newClockEnd}
+                                      onChange={(e) => setNewClockEnd(e.target.value)}
+                                      className="bg-slate-900 border border-white/5 text-white font-mono text-[10px] rounded p-1.5 w-full outline-none"
+                                    />
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const newEvent = {
+                                      id: Math.random().toString(36).substring(7),
+                                      day: newClockDay,
+                                      startTime: newClockStart,
+                                      endTime: newClockEnd
+                                    };
+                                    setFormData(prev => ({
+                                      ...prev,
+                                      shabbatClockEvents: [...(prev.shabbatClockEvents || []), newEvent]
+                                    }));
+                                  }}
+                                  className="w-full py-1 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded text-[10px] font-black transition-colors"
+                                >
+                                  הוסף חלון כיבוי למערכת
+                                </button>
+                              </div>
+
+                              {/* Clock Events List */}
+                              <div>
+                                <label className="block text-[10px] text-slate-400 font-bold mb-1">חלונות כיבוי מוגדרים במערכת</label>
+                                {(!formData.shabbatClockEvents || formData.shabbatClockEvents.length === 0) ? (
+                                  <p className="text-[10px] text-slate-500 italic">לא הוגדרו עדיין סבבי כיבוי</p>
+                                ) : (
+                                  <div className="space-y-1.5">
+                                    {formData.shabbatClockEvents.map(ev => {
+                                      const dayLabels = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+                                      return (
+                                        <div key={ev.id} className="flex justify-between items-center bg-white/5 px-3 py-1.5 rounded-lg border border-white/5">
+                                          <span className="text-[10px] text-slate-200">
+                                            יום <strong className="text-amber-300">{dayLabels[ev.day]}</strong> מ- <span className="font-mono text-white font-bold">{ev.startTime}</span> עד <span className="font-mono text-white font-bold">{ev.endTime}</span>
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={() => setFormData(prev => ({
+                                              ...prev,
+                                              shabbatClockEvents: (prev.shabbatClockEvents || []).filter(item => item.id !== ev.id)
+                                            }))}
+                                            className="text-red-400 hover:text-red-500 text-[10px] font-bold"
+                                          >
+                                            מחק
+                                          </button>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Shabbat Sponsor section */}
+                      <div>
+                        <h3 className="text-[#ffd700] text-xs font-black uppercase tracking-wider mb-2">👑 הגדרת עמודה 5 - נציב שבת (ספונסר)</h3>
+                        <div className="bg-white/5 p-4 rounded-xl border border-white/5 space-y-4">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <h4 className="text-xs font-black text-white">הפעל הצגת "נציב שבת"</h4>
+                              <p className="text-[10px] text-slate-400">חשיפת עמודה חמישית ייחודית בעיצוב יוקרתי ייעודי לשבתות, חגים או ימי זיכרון</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setFormData(prev => ({ ...prev, enableShabbatSponsor: !prev.enableShabbatSponsor }))}
+                              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                                formData.enableShabbatSponsor ? 'bg-amber-500' : 'bg-slate-700'
+                              }`}
+                            >
+                              <span
+                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-slate-950 shadow ring-0 transition duration-200 ease-in-out ${
+                                  formData.enableShabbatSponsor ? '-translate-x-5' : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+                          </div>
+
+                          {formData.enableShabbatSponsor && (
+                            <div className="space-y-4 pt-2 border-t border-white/5">
+                              {/* Trigger Days */}
+                              <div>
+                                <label className="block text-[10px] text-slate-400 font-bold mb-1">לאילו ימים להפעיל את העמודה?</label>
+                                <div className="flex flex-wrap gap-1 flex-row-reverse justify-end">
+                                  {[
+                                    { label: 'ש', value: 6 },
+                                    { label: 'ו', value: 5 },
+                                    { label: 'ה', value: 4 },
+                                    { label: 'ד', value: 3 },
+                                    { label: 'ג', value: 2 },
+                                    { label: 'ב', value: 1 },
+                                    { label: 'א', value: 0 }
+                                  ].map(day => {
+                                    const active = formData.shabbatSponsorDays?.includes(day.value);
+                                    return (
+                                      <button
+                                        key={day.value}
+                                        type="button"
+                                        onClick={() => {
+                                          const currentSponsorDays = formData.shabbatSponsorDays || [5, 6];
+                                          let updatedDays: number[];
+                                          if (currentSponsorDays.includes(day.value)) {
+                                            updatedDays = currentSponsorDays.filter(d => d !== day.value);
+                                          } else {
+                                            updatedDays = [...currentSponsorDays, day.value];
+                                          }
+                                          setFormData(prev => ({ ...prev, shabbatSponsorDays: updatedDays }));
+                                        }}
+                                        className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center transition-colors ${
+                                          active 
+                                            ? 'bg-amber-500 text-slate-950 font-black' 
+                                            : 'bg-white/5 text-slate-400 hover:bg-white/10'
+                                        }`}
+                                      >
+                                        {day.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              {/* Title & Sponsorship Info */}
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="block text-[10px] text-slate-400 font-bold mb-1">כותרת מותאמת (לדוגמה: נציב השבת)</label>
+                                  <input 
+                                    type="text"
+                                    value={formData.shabbatSponsorTitle || 'נציב השבת'}
+                                    onChange={(e) => setFormData(prev => ({ ...prev, shabbatSponsorTitle: e.target.value }))}
+                                    className="bg-slate-900 border border-white/5 text-white text-xs rounded p-2 w-full"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] text-slate-400 font-bold mb-1">שם הנציב / נדיבי העם</label>
+                                  <input 
+                                    type="text"
+                                    value={formData.shabbatSponsorName || ''}
+                                    onChange={(e) => setFormData(prev => ({ ...prev, shabbatSponsorName: e.target.value }))}
+                                    placeholder="משפחת לוי / לעילוי נשמת"
+                                    className="bg-slate-900 border border-white/5 text-white text-xs rounded p-2 w-full"
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <label className="block text-[10px] text-slate-400 font-bold mb-1">תיאור קصر או פסוק הקדשה</label>
+                                <textarea 
+                                  value={formData.shabbatSponsorText || ''}
+                                  onChange={(e) => setFormData(prev => ({ ...prev, shabbatSponsorText: e.target.value }))}
+                                  placeholder="נתרם ברוח נדיבה להצלחת קהילתנו הקדושה ושמירת שלום בית..."
+                                  className="bg-slate-900 border border-white/5 text-white text-xs rounded p-2 w-full h-16 resize-none"
+                                />
+                              </div>
+
+                              {/* Poster / File upload for Sponsor Column */}
+                              <div>
+                                <label className="block text-[10px] text-slate-400 font-bold mb-1">כרזה מותאמת אישית של הספונסר (תמונה/PDF)</label>
+                                <div 
+                                  onDragOver={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    e.currentTarget.classList.add('border-amber-500', 'bg-amber-500/10');
+                                  }}
+                                  onDragLeave={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    e.currentTarget.classList.remove('border-amber-500', 'bg-amber-500/10');
+                                  }}
+                                  onDrop={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    e.currentTarget.classList.remove('border-amber-500', 'bg-amber-500/10');
+                                    const files = e.dataTransfer.files;
+                                    if (files && files.length > 0) {
+                                      handleSponsorFileUpload(files[0]);
+                                    }
+                                  }}
+                                  onClick={() => {
+                                    document.getElementById('sponsor-file-input')?.click();
+                                  }}
+                                  className="flex items-center gap-3 bg-white/5 p-3 rounded-lg border border-dashed border-white/10 hover:border-amber-500 hover:bg-white/10 transition-all cursor-pointer select-none"
+                                >
+                                  <input 
+                                    type="file" 
+                                    accept=".jpg,.jpeg,.png,.pdf"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) handleSponsorFileUpload(file);
+                                    }}
+                                    className="hidden" 
+                                    id="sponsor-file-input"
+                                  />
+                                  <div className="bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-[10px] px-3 py-1.5 rounded transition-colors shrink-0">
+                                    בחר קובץ
+                                  </div>
+                                  <div className="flex-1 min-w-0" onClick={(e) => e.stopPropagation()}>
+                                    {formData.shabbatSponsorFile ? (
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[10px] text-white font-mono truncate" dir="ltr">
+                                          {formData.shabbatSponsorFile.name} ({(formData.shabbatSponsorFile.size / 1024).toFixed(1)} KB)
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setFormData(prev => ({ ...prev, shabbatSponsorFile: null }));
+                                          }}
+                                          className="text-red-400 hover:text-red-500 text-[9px] font-bold shrink-0"
+                                        >
+                                          הסר
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <span className="text-[10px] text-slate-400 italic">גרור לכאן כרזה או לחץ לבחירה</span>
+                                    )}
+                                  </div>
+                                </div>
+                                {shabbatSponsorUploadStatus.stage === 'reading' && (
+                                  <div className="text-[9px] text-amber-300 font-bold mt-1">טוען קובץ... ⌛</div>
+                                )}
+                                {shabbatSponsorUploadStatus.errorText && (
+                                  <div className="text-[9px] text-red-400 font-bold mt-1">{shabbatSponsorUploadStatus.errorText}</div>
+                                )}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>

@@ -40,6 +40,11 @@ export interface SynagogueSettings {
   enableAutoScroll?: boolean; // toggle auto scroll on/off
   localDatabaseOnly?: boolean; // configuration of purely offline local usage
   
+  associationName?: string;
+  headerSuperTitle?: string;
+  buildingImageUrl?: string;
+  clockHeaderTitle?: string;
+  
   // Welcome Section
   welcomeTitle: string;
   welcomeText: string;
@@ -68,15 +73,15 @@ export interface SynagogueSettings {
     offsetMinutes?: number;
     days?: number[];
   }[];
-  announcements?: { id: string; title: string; subtitle?: string; content?: string }[];
-  memorials?: { 
+  announcements?: { 
     id: string; 
-    name: string; 
-    date: string; 
-    type: 'birthday' | 'memorial' | 'custom' | 'file';
-    hidden?: boolean;
+    title: string; 
+    subtitle?: string; 
+    content?: string;
+    type?: 'text' | 'file';
     orientation?: 'portrait' | 'landscape';
     scale?: number; // scale percentage, default is 100
+    rotation?: number; // 0, 90, 180, 270 degrees
     pdfPageMode?: 'all' | 'single';
     pdfSpecificPage?: number;
     fileData?: {
@@ -86,5 +91,58 @@ export interface SynagogueSettings {
       base64?: string;
     };
   }[];
+  memorials?: { 
+    id: string; 
+    name: string; 
+    date: string; 
+    type: 'birthday' | 'memorial' | 'custom' | 'file';
+    hidden?: boolean;
+    orientation?: 'portrait' | 'landscape';
+    scale?: number; // scale percentage, default is 100
+    rotation?: number; // 0, 90, 180, 270 degrees
+    pdfPageMode?: 'all' | 'single';
+    pdfSpecificPage?: number;
+    fileData?: {
+      name: string;
+      type: string;
+      size: number;
+      base64?: string;
+    };
+    kollelHeaderType?: 'beer_naomi' | 'torat_hashem' | 'none' | 'default';
+  }[];
   users?: AppUser[];
+  kollelHeaderType?: 'beer_naomi' | 'torat_hashem' | 'none' | 'default';
+
+  // Kiosk Extended Mode
+  enableKioskOverlay?: boolean;
+  kioskFile?: {
+    name: string;
+    type: string;
+    size: number;
+    base64?: string;
+  } | null;
+  kioskDuration?: number;
+  kioskInterval?: number;
+
+  // Shabbat Clock Screen Shutdown
+  enableShabbatClock?: boolean;
+  shabbatClockEvents?: {
+    id: string;
+    day: number;
+    startTime: string;
+    endTime: string;
+  }[];
+
+  // Shabbat Sponsor Column
+  enableShabbatSponsor?: boolean;
+  shabbatSponsorDays?: number[];
+  shabbatSponsorTitle?: string;
+  shabbatSponsorName?: string;
+  shabbatSponsorText?: string;
+  shabbatSponsorFile?: {
+    name: string;
+    type: string;
+    size: number;
+    base64?: string;
+  } | null;
 }

@@ -1,9 +1,124 @@
 import { ComplexZmanimCalendar, GeoLocation, HebrewDateFormatter, JewishDate } from 'kosher-zmanim';
-import { addMinutes, format, subMinutes } from 'date-fns';
 import { SynagogueSettings, PrayerTime } from '../types';
+import { format } from 'date-fns';
+import { he } from 'date-fns/locale';
 
-export function getHebrewDate(date: Date): string {
-  const jewishDate = new JewishDate(date);
+export function isAfterSunset(date: Date, settings: SynagogueSettings): boolean {
+  try {
+    const geoLocation = new GeoLocation(
+      settings.city || "Jerusalem",
+      settings.latitude || 31.77196,
+      settings.longitude || 35.21702,
+      0, // Elevation
+      "Asia/Jerusalem"
+    );
+    const calendar = new ComplexZmanimCalendar(geoLocation);
+    calendar.setDate(date);
+    const sunset = calendar.getSunset();
+    if (sunset) {
+      const sunsetJS = typeof sunset.toJSDate === 'function' ? sunset.toJSDate() : new Date(sunset);
+      return date.getTime() >= sunsetJS.getTime();
+    }
+  } catch (e) {
+    console.error("Error in isAfterSunset:", e);
+  }
+  return false;
+}
+
+export function isAfterShabbatExit(date: Date, settings: SynagogueSettings): boolean {
+  try {
+    const geoLocation = new GeoLocation(
+      settings.city || "Jerusalem",
+      settings.latitude || 31.77196,
+      settings.longitude || 35.21702,
+      0, // Elevation
+      "Asia/Jerusalem"
+    );
+    const calendar = new ComplexZmanimCalendar(geoLocation);
+    calendar.setDate(date);
+    const sunset = calendar.getSunset();
+    if (sunset) {
+      const sunsetJS = typeof sunset.toJSDate === 'function' ? sunset.toJSDate() : new Date(sunset);
+      const offsetMinutes = settings.motzaeiShabbatMaarivOffset !== undefined ? settings.motzaeiShabbatMaarivOffset : 40;
+      const tzeitJS = new Date(sunsetJS.getTime() + offsetMinutes * 60 * 1000);
+      return date.getTime() >= tzeitJS.getTime();
+    }
+  } catch (e) {
+    console.error("Error in isAfterShabbatExit:", e);
+  }
+  return false;
+}
+
+export function getHalakhicDate(date: Date, settings: SynagogueSettings): Date {
+  const wDay = date.getDay(); // 0-6 (0 = Sunday, 5 = Friday, 6 = Saturday)
+  if (wDay === 5) { // Friday
+    if (isAfterSunset(date, settings)) {
+      // Transitions to Shabbat
+      return new Date(date.getTime() + 24 * 60 * 60 * 1000);
+    }
+  } else if (wDay === 6) { // Saturday
+    if (isAfterShabbatExit(date, settings)) {
+      // Transitions to Sunday (Motzaei Shabbat)
+      return new Date(date.getTime() + 24 * 60 * 60 * 1000);
+    }
+  }
+  // Throughout the rest of the week (Sun-Thu), the day changes at 00:00 standard midnight
+  return date;
+}
+
+export interface DisplayDateInfo {
+  weekdayName: string;
+  secularDateStr: string;
+  hebrewDateStr: string;
+}
+
+export function getDisplayDateInfo(date: Date, settings: SynagogueSettings): DisplayDateInfo {
+  const wDay = date.getDay();
+  let weekdayName = "";
+  let secularDateToFormat = date;
+  let hebrewDateToFormat = date;
+
+  if (wDay === 5) { // Friday
+    if (isAfterSunset(date, settings)) {
+      weekdayName = "שבת קודש";
+      secularDateToFormat = new Date(date.getTime() + 24 * 60 * 60 * 1000);
+      hebrewDateToFormat = secularDateToFormat;
+    } else {
+      weekdayName = "יום שישי";
+      secularDateToFormat = date;
+      hebrewDateToFormat = date;
+    }
+  } else if (wDay === 6) { // Saturday
+    if (isAfterShabbatExit(date, settings)) {
+      weekdayName = "מוצאי שבת";
+      secularDateToFormat = date;
+      hebrewDateToFormat = new Date(date.getTime() + 24 * 60 * 60 * 1000);
+    } else {
+      weekdayName = "שבת קודש";
+      secularDateToFormat = date;
+      hebrewDateToFormat = date;
+    }
+  } else {
+    // Sunday-Thursday
+    const dayNames = ["יום ראשון", "יום שני", "יום שלישי", "יום רביעי", "יום חמישי"];
+    weekdayName = dayNames[wDay] || "";
+    secularDateToFormat = date;
+    hebrewDateToFormat = date;
+  }
+
+  const secularDateStr = format(secularDateToFormat, 'd MMM yyyy', { locale: he });
+  const hebrewDateStr = getHebrewDate(hebrewDateToFormat);
+
+  return {
+    weekdayName,
+    secularDateStr,
+    hebrewDateStr
+  };
+}
+
+export function getHebrewDate(date: Date, settings?: SynagogueSettings): string {
+  const targetDate = settings ? getHalakhicDate(date, settings) : date;
+  const jewishDate = new JewishDate(targetDate);
   const formatter = new HebrewDateFormatter();
   formatter.setHebrewFormat(true);
   return formatter.format(jewishDate);
@@ -29,27 +144,39 @@ export function calculatePrayerTimes(date: Date, settings: SynagogueSettings): P
   // Custom Prayers
   if (settings.customPrayers && settings.customPrayers.length > 0) {
     settings.customPrayers.forEach(prayer => {
-      // Day of week filter
+      // Day of week filter: Shabbat services (index 6) are displayed on Friday (index 5) as well
       if (prayer.days && prayer.days.length > 0) {
-        if (!prayer.days.includes(date.getDay())) {
+        const isTodayActive = prayer.days.includes(date.getDay()) || 
+                              (date.getDay() === 5 && prayer.days.includes(6));
+        if (!isTodayActive) {
           return; // Skip if today is not an active day for this prayer
         }
       }
 
       if (prayer.isDynamic && prayer.dynamicBase) {
-        let baseTime: Date | null = null;
+        // If this is a Shabbat-only prayer (day 6) being displayed on Friday (day 5), 
+        // calculate its solar event times for Saturday (tomorrow)
+        let targetCal = calendar;
+        if (date.getDay() === 5 && !prayer.days.includes(5) && prayer.days.includes(6)) {
+          const satDate = new Date(date.getTime() + 24 * 60 * 60 * 1000);
+          targetCal = new ComplexZmanimCalendar(geoLocation);
+          targetCal.setDate(satDate);
+        }
+
+        let baseTime: any = null;
         switch (prayer.dynamicBase) {
-          case 'sunset': baseTime = calendar.getSunset(); break;
-          case 'sunrise': baseTime = calendar.getSunrise(); break;
-          case 'netz': baseTime = calendar.getSunrise(); break; // Simplified
-          case 'chatzot': baseTime = calendar.getChatzos(); break;
+          case 'sunset': baseTime = targetCal.getSunset(); break;
+          case 'sunrise': baseTime = targetCal.getSunrise(); break;
+          case 'netz': baseTime = targetCal.getSunrise(); break; // Simplified
+          case 'chatzot': baseTime = targetCal.getChatzos(); break;
         }
         
         if (baseTime) {
-          const calculatedTime = addMinutes(baseTime, prayer.offsetMinutes || 0);
+          const baseInJerusalem = baseTime.setZone("Asia/Jerusalem");
+          const calculatedTime = baseInJerusalem.plus({ minutes: prayer.offsetMinutes || 0 });
           times.push({ 
             ...prayer, 
-            time: format(calculatedTime, 'HH:mm') 
+            time: calculatedTime.toFormat('HH:mm') 
           });
         }
       } else {
@@ -79,9 +206,11 @@ export function calculateActivities(date: Date, settings: SynagogueSettings) {
   const results: any[] = [];
   
   settings.activities.forEach(act => {
-    // 1. Day of week filter
+    // Shabbat activities (index 6) are displayed on Friday (index 5) as well
     if (act.days && act.days.length > 0) {
-      if (!act.days.includes(date.getDay())) {
+      const isTodayActive = act.days.includes(date.getDay()) || 
+                            (date.getDay() === 5 && act.days.includes(6));
+      if (!isTodayActive) {
         return; // skip if today is not in active days for this activity/lesson
       }
     }
@@ -89,16 +218,26 @@ export function calculateActivities(date: Date, settings: SynagogueSettings) {
     // 2. Dynamic time calculation
     let calculatedTime = act.time || "";
     if (act.isDynamic && act.dynamicBase) {
-      let baseTime: Date | null = null;
+      // If this is a Shabbat-only activity (day 6) being displayed on Friday (day 5), 
+      // calculate its solar event times for Saturday (tomorrow)
+      let targetCal = calendar;
+      if (date.getDay() === 5 && !act.days.includes(5) && act.days.includes(6)) {
+        const satDate = new Date(date.getTime() + 24 * 60 * 60 * 1000);
+        targetCal = new ComplexZmanimCalendar(geoLocation);
+        targetCal.setDate(satDate);
+      }
+
+      let baseTime: any = null;
       switch (act.dynamicBase) {
-        case 'sunset': baseTime = calendar.getSunset(); break;
-        case 'sunrise': baseTime = calendar.getSunrise(); break;
-        case 'netz': baseTime = calendar.getSunrise(); break;
-        case 'chatzot': baseTime = calendar.getChatzos(); break;
+        case 'sunset': baseTime = targetCal.getSunset(); break;
+        case 'sunrise': baseTime = targetCal.getSunrise(); break;
+        case 'netz': baseTime = targetCal.getSunrise(); break;
+        case 'chatzot': baseTime = targetCal.getChatzos(); break;
       }
       if (baseTime) {
-        const computed = addMinutes(baseTime, act.offsetMinutes || 0);
-        calculatedTime = format(computed, 'HH:mm');
+        const baseInJerusalem = baseTime.setZone("Asia/Jerusalem");
+        const computed = baseInJerusalem.plus({ minutes: act.offsetMinutes || 0 });
+        calculatedTime = computed.toFormat('HH:mm');
       }
     }
     

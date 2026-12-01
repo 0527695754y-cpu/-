@@ -1,8 +1,13 @@
 import { SynagogueSettings } from './types';
 
 export const DEFAULT_SETTINGS: SynagogueSettings = {
-  name: "שלהבת שמחה",
+  name: "יחל ישראל",
   city: "מודיעין עילית",
+  associationName: "פע\"י · עמותת שלהבת שמחה 580524190 ע\"ר",
+  headerSuperTitle: "מודיעין עילית",
+  buildingImageUrl: "/synagogue_building.jpg",
+  welcomeImageUrl: "/synagogue_building.jpg",
+  clockHeaderTitle: "הלכות השכם יום",
   latitude: 31.9333,
   longitude: 35.0441,
   shacharitTime: "08:15",
@@ -11,12 +16,16 @@ export const DEFAULT_SETTINGS: SynagogueSettings = {
   shabbatMinchaOffset: 45,
   motzaeiShabbatMaarivOffset: 40,
   themeColor: "#8B4513", // Saddle Brown
-  scrollingMessage: "ברוכים הבאים לבית הכנסת שלהבת שמחה - מודיעין עילית",
-  customPrayers: [],
+  scrollingMessage: "ברוכים הבאים לבית הכנסת יחל ישראל - מודיעין עילית",
+  customPrayers: [
+    { id: "p1", name: "שחרית", time: "08:15", type: "shacharit", isDynamic: false },
+    { id: "p2", name: "תפילה חדשה", time: "18:00", type: "custom", isDynamic: false },
+    { id: "p3", name: "ערבית", time: "18:56", type: "maariv", isDynamic: false },
+    { id: "p4", name: "מנחה", time: "19:00", type: "mincha", isDynamic: false }
+  ],
   localDatabaseOnly: false,
   welcomeTitle: "ברוכים הבאים לבית השם",
   welcomeText: '"ואני ברוב חסדך אבוא ביתך אשתחוה אל היכל קדשך ביראתך"',
-  welcomeImageUrl: "",
   welcomeImageOpacity: 0.15,
   welcomeImageScale: 1,
   cardColumns: 3,
@@ -24,13 +33,14 @@ export const DEFAULT_SETTINGS: SynagogueSettings = {
   cardSize: 'medium',
   adminPin: "1234",
   adminPassword: "admin",
-  adminUsername: "adminstartor@ADMIN.yachel.com",
+  adminUsername: "adminstrator@ADMIN.yachel.com",
   adminPattern: "0,1,2,5,8",
   adminBiometricEnabled: true,
   activities: [
-    { id: "1", title: "דף יומי", subtitle: "בבית המדרש", time: "19:30" },
-    { id: "2", title: "שיעור פרשה", subtitle: "מפי ראש הקהילה", time: 'יום ה\'' },
-    { id: "3", title: "חבורה", subtitle: "הכנה לתפילה", time: "שבת 10:00" }
+    { id: "1", title: "דף היומי בהלכה", subtitle: "הרב יוחנן ישועה שליט\"א", time: "18:45" },
+    { id: "2", title: "דף יומי", subtitle: "הרב יוסף כהן שליט\"א", time: "19:30" },
+    { id: "3", title: "שיעור חדש", subtitle: "הרב יוסף כהן שליט\"א", time: "19:30" },
+    { id: "4", title: "עמוד יומי", subtitle: "הרב יוחנן ישועה שליט\"א", time: "20:30" }
   ],
   announcements: [
     { id: "1", title: "קידוש קהילתי", content: "השבוע הקידוש נתרם ע\"י משפחת יעקב לעילוי נשמת הסב" },
@@ -42,7 +52,26 @@ export const DEFAULT_SETTINGS: SynagogueSettings = {
     { id: "2", name: "יומולדת לשמעון לוי שיחי'", date: "כ\"ה באייר", type: "birthday" },
     { id: "3", name: "לע\"נ חנה בת שרה ע\"ה", date: "כ\"ח באייר", type: "memorial" },
     { id: "4", name: "לע\"נ יוסף בן אברהם ז\"ל", date: "כ\"ח באייר", type: "memorial" }
-  ]
+  ],
+  kollelHeaderType: 'default',
+
+  // Kiosk mode defaults
+  enableKioskOverlay: false,
+  kioskFile: null,
+  kioskDuration: 15,
+  kioskInterval: 60,
+
+  // Shabbat Clock defaults
+  enableShabbatClock: false,
+  shabbatClockEvents: [],
+
+  // Shabbat Sponsor defaults
+  enableShabbatSponsor: false,
+  shabbatSponsorDays: [5, 6],
+  shabbatSponsorTitle: "נציב השבת",
+  shabbatSponsorName: "",
+  shabbatSponsorText: "",
+  shabbatSponsorFile: null
 };
 
 export const COORDINATES = {

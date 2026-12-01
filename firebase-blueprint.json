@@ -1,5 +1,14 @@
 {
   "entities": {
+    "LargeFileContent": {
+      "title": "Large File Content",
+      "description": "Stores raw base64 data for files independently to comply with Firestore 1MB limits.",
+      "type": "object",
+      "properties": {
+        "base64": { "type": "string", "description": "Raw base64 data URL formatted string representation of file." }
+      },
+      "required": ["base64"]
+    },
     "SynagogueSettings": {
       "title": "Synagogue Settings",
       "description": "Dynamic layout, prayers, activities, announcements and memorials shown on the digital board.",
@@ -33,6 +42,10 @@
     "/settings/global": {
       "schema": "SynagogueSettings",
       "description": "Global config and schedule parameters for the board."
+    },
+    "/files/{docId}": {
+      "schema": "LargeFileContent",
+      "description": "Large files such as PDFs and high-res images uploaded by users stored as separate documents."
     }
   }
 }

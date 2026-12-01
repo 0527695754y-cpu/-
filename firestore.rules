@@ -11,5 +11,11 @@ service cloud.firestore {
       allow get, list: if true;
       allow create, update, delete: if true;
     }
+
+    // Independent large custom files collection rules
+    match /files/{docId} {
+      allow get, list: if true;
+      allow create, update, delete: if true;
+    }
   }
 }

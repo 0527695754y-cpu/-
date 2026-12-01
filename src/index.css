@@ -33,21 +33,43 @@
   }
 }
 
-/* Completely hide scrollbars globally for all elements across all browsers */
+/* Completely hide scrollbars globally for all elements across all browsers, preventing any native override. */
 * {
   scrollbar-width: none !important; /* Firefox */
   -ms-overflow-style: none !important;  /* IE and Edge */
 }
 
 *::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
   display: none !important; /* Chrome, Safari and Opera */
 }
 
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
+*::-webkit-scrollbar-track {
+  background: transparent !important;
 }
+
+*::-webkit-scrollbar-thumb {
+  background: transparent !important;
+}
+
+/* Bulletproof Scrollbar-Less style for explicit containers */
 .no-scrollbar {
-  -ms-overflow-style: none;  /* IE and Edge */
-  scrollbar-width: none;  /* Firefox */
+  scrollbar-width: none !important; /* Firefox */
+  -ms-overflow-style: none !important;  /* IE/Edge */
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important; /* Chrome/Safari */
+}
+
+.no-scrollbar::-webkit-scrollbar-track {
+  background: transparent !important;
+}
+
+.no-scrollbar::-webkit-scrollbar-thumb {
+  background: transparent !important;
 }
 

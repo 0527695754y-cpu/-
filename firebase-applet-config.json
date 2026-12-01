@@ -6,5 +6,7 @@
   "firestoreDatabaseId": "ai-studio-8df74f3f-1322-44c1-968d-90039038a424",
   "storageBucket": "hardy-shelter-vnzsc.firebasestorage.app",
   "messagingSenderId": "798257888549",
-  "measurementId": ""
+  "measurementId": "",
+  "oAuthClientId": "798257888549-cva5n25j4ialv91d468eckmrmstuhpjb.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }
