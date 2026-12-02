@@ -1,4 +1,4 @@
-import { ComplexZmanimCalendar, GeoLocation, HebrewDateFormatter, JewishDate } from 'kosher-zmanim';
+import { ComplexZmanimCalendar, GeoLocation, HebrewDateFormatter, JewishDate, JewishCalendar, Parsha } from 'kosher-zmanim';
 import { SynagogueSettings, PrayerTime } from '../types';
 import { format } from 'date-fns';
 import { he } from 'date-fns/locale';
@@ -122,6 +122,52 @@ export function getHebrewDate(date: Date, settings?: SynagogueSettings): string 
   const formatter = new HebrewDateFormatter();
   formatter.setHebrewFormat(true);
   return formatter.format(jewishDate);
+}
+
+// Combined parshiot: the library joins them with a space ("ויקהל פקודי"),
+// which is ambiguous for names that contain a space ("אחרי מות קדושים").
+// We show them joined with a hyphen.
+const COMBINED_PARSHIOT: Partial<Record<Parsha, string>> = {
+  [Parsha.VAYAKHEL_PEKUDEI]: 'ויקהל-פקודי',
+  [Parsha.TAZRIA_METZORA]: 'תזריע-מצרע',
+  [Parsha.ACHREI_MOS_KEDOSHIM]: 'אחרי מות-קדושים',
+  [Parsha.BEHAR_BECHUKOSAI]: 'בהר-בחקתי',
+  [Parsha.CHUKAS_BALAK]: 'חוקת-בלק',
+  [Parsha.MATOS_MASEI]: 'מטות-מסעי',
+  [Parsha.NITZAVIM_VAYEILECH]: 'נצבים-וילך',
+};
+
+/**
+ * Returns the weekly parsha (Israel schedule) of the upcoming Shabbat, e.g. "וישב".
+ * On Shabbat itself it returns that Shabbat's parsha until Shabbat ends
+ * (per isAfterShabbatExit), then switches to the following Shabbat.
+ * Returns '' when the upcoming Shabbat has no regular parsha (Yom Tov / Chol Hamoed).
+ */
+export function getWeeklyParsha(date: Date, settings?: SynagogueSettings): string {
+  try {
+    const wDay = date.getDay(); // 0 = Sunday ... 6 = Saturday
+    let daysUntilShabbat = (6 - wDay + 7) % 7;
+    if (wDay === 6 && isAfterShabbatExit(date, settings ?? ({} as SynagogueSettings))) {
+      daysUntilShabbat = 7;
+    }
+    // Noon avoids any DST / midnight edge cases when building the date
+    const shabbat = new Date(date.getFullYear(), date.getMonth(), date.getDate() + daysUntilShabbat, 12, 0, 0);
+
+    const calendar = new JewishCalendar(shabbat);
+    calendar.setInIsrael(true);
+    const parsha = calendar.getParsha();
+    if (parsha === Parsha.NONE) return '';
+
+    const combined = COMBINED_PARSHIOT[parsha];
+    if (combined) return combined;
+
+    const formatter = new HebrewDateFormatter();
+    formatter.setHebrewFormat(true);
+    return formatter.formatParsha(calendar).trim();
+  } catch (e) {
+    console.error("Error in getWeeklyParsha:", e);
+    return '';
+  }
 }
 
 export function calculatePrayerTimes(date: Date, settings: SynagogueSettings): PrayerTime[] {

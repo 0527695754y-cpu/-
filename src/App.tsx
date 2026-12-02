@@ -12,7 +12,7 @@ import { he } from 'date-fns/locale';
 
 import { SynagogueSettings, PrayerTime } from './types';
 import { DEFAULT_SETTINGS } from './constants';
-import { calculatePrayerTimes, getHebrewDate, calculateActivities, getHalakhicDate, isAfterSunset, getDisplayDateInfo } from './lib/zmanim';
+import { calculatePrayerTimes, getHebrewDate, calculateActivities, getHalakhicDate, isAfterSunset, getDisplayDateInfo, getWeeklyParsha } from './lib/zmanim';
 import PrayerCard from './components/PrayerCard';
 import AdminPanel from './components/AdminPanel';
 import FileInlineRenderer from './components/FileInlineRenderer';
@@ -126,6 +126,72 @@ function AutoScrollContainer({ children, className = '', speed = 25, enabled = t
   );
 }
 
+// Shows one notice at a time, each on its own "page", and moves to the next automatically.
+// A notice taller than the panel scrolls slowly inside its own page before the next one appears.
+interface SlideshowProps {
+  items: React.ReactNode[];
+  intervalMs?: number;
+  className?: string;
+  enabled?: boolean;
+  theme?: 'dark' | 'light';
+}
+
+function Slideshow({ items, intervalMs = 12000, className = '', enabled = true, theme = 'dark' }: SlideshowProps) {
+  const [index, setIndex] = React.useState(0);
+  const count = items.length;
+
+  React.useEffect(() => {
+    setIndex(0);
+  }, [count]);
+
+  React.useEffect(() => {
+    if (count <= 1) return;
+    const timer = setInterval(() => setIndex((i) => (i + 1) % count), intervalMs);
+    return () => clearInterval(timer);
+  }, [count, intervalMs]);
+
+  if (count === 0) return null;
+  const current = index % count;
+
+  return (
+    <div className={`flex flex-col min-h-0 ${className}`}>
+      <div className="relative flex-1 min-h-0 overflow-hidden">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={current}
+            initial={{ opacity: 0, x: -40 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 40 }}
+            transition={{ duration: 0.6, ease: 'easeInOut' }}
+            className="absolute inset-0 flex flex-col"
+          >
+            <AutoScrollContainer className="flex-1 min-h-0" enabled={enabled} theme={theme}>
+              {items[current]}
+            </AutoScrollContainer>
+          </motion.div>
+        </AnimatePresence>
+      </div>
+      {count > 1 && (
+        <div className="flex items-center justify-center gap-2 pt-2 shrink-0">
+          {items.map((_, i) => (
+            <span
+              key={i}
+              className={`h-2.5 rounded-full transition-all duration-500 ${
+                i === current
+                  ? theme === 'light' ? 'w-7 bg-[#7a5a1e]' : 'w-7 bg-[#FFD76A]'
+                  : theme === 'light' ? 'w-2.5 bg-[#071324]/30' : 'w-2.5 bg-white/40'
+              }`}
+            />
+          ))}
+          <span className={`text-xs lg:text-base font-bold ms-2 whitespace-nowrap ${theme === 'light' ? 'text-[#071324]' : 'text-amber-100'}`}>
+            {current + 1} מתוך {count}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Helper to recursively find a file's base64 in a settings structure
 function findFileInCurrentState(obj: any, targetRefId: string): string | null {
   if (!obj || typeof obj !== 'object') return null;
@@ -173,6 +239,7 @@ export default function App() {
   const [viewDate, setViewDate] = useState(new Date());
   const [currentTime, setCurrentTime] = useState(new Date());
   const todayInfo = useMemo(() => getDisplayDateInfo(currentTime, settings), [currentTime, settings]);
+  const weeklyParsha = useMemo(() => getWeeklyParsha(currentTime, settings), [currentTime, settings]);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -1524,6 +1591,11 @@ export default function App() {
           <span className="text-amber-100/80 font-bold text-[10px] lg:text-xs mt-0.5">
             {todayInfo.weekdayName}, {todayInfo.secularDateStr}
           </span>
+          {weeklyParsha && (
+            <span className="text-[#ffd700]/90 font-serif font-bold text-xs lg:text-sm mt-1 pt-1 border-t border-[#a67c33]/50 w-full leading-tight drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
+              פרשת {weeklyParsha}
+            </span>
+          )}
         </div>
 
         {/* Mobile responsive helper for Date/Time */}
@@ -1667,17 +1739,21 @@ export default function App() {
               </h3>
             </div>
             
-            <AutoScrollContainer className="p-2 lg:p-3 space-y-3 flex-1 min-h-0" enabled={settings.enableAutoScroll !== false}>
-              {(!settings.announcements || settings.announcements.length === 0) ? (
-                /* Crisp white paper sheet display when empty */
+            {(!settings.announcements || settings.announcements.length === 0) ? (
+              <AutoScrollContainer className="p-2 lg:p-3 space-y-3 flex-1 min-h-0" enabled={settings.enableAutoScroll !== false}>
+                {/* Crisp white paper sheet display when empty */}
                 <div className="bg-white rounded-xl shadow-lg p-4 text-stone-900 h-full flex flex-col justify-between text-right text-xs">
                   <div className="border-b border-stone-200 pb-2 text-center font-serif font-black text-sm text-stone-800">
                     הודעות ועדכונים
                   </div>
                   <div className="text-center text-stone-500 py-6 italic">אין מודעות חדשות כעת</div>
                 </div>
-              ) : (
-                settings.announcements.map((ann) => {
+              </AutoScrollContainer>
+            ) : (
+              <Slideshow
+                className="p-2 lg:p-3 flex-1"
+                enabled={settings.enableAutoScroll !== false}
+                items={settings.announcements.map((ann) => {
                   const isFile = ann.type === 'file';
                   if (isFile && ann.fileData) {
                     const isDisplayPage = location.pathname === '/display';
@@ -1733,9 +1809,9 @@ export default function App() {
                       )}
                     </div>
                   );
-                })
-              )}
-            </AutoScrollContainer>
+                })}
+              />
+            )}
           </div>
         </div>
 
@@ -1755,7 +1831,7 @@ export default function App() {
               
               <AutoScrollContainer className="p-2 flex-1 min-h-0" enabled={settings.enableAutoScroll !== false} theme="light">
                 {/* THE ORNATE GILDED PICTURE FRAME - SOLID OPAQUE */}
-                <div className="relative rounded-2xl border-[6px] md:border-[8px] border-[#cda252]/90 shadow-[0_10px_35px_rgba(0,0,0,0.3),inset_0_2px_6px_rgba(255,255,255,0.7),inset_0_-2px_6px_rgba(0,0,0,0.3)] bg-[#fcfaf5] p-2 flex flex-col items-center justify-center min-h-[240px] overflow-hidden">
+                <div className="relative rounded-2xl border-[6px] md:border-[8px] border-[#cda252]/90 shadow-[0_10px_35px_rgba(0,0,0,0.3),inset_0_2px_6px_rgba(255,255,255,0.7),inset_0_-2px_6px_rgba(0,0,0,0.3)] bg-[#fcfaf5] p-2 flex flex-col items-center justify-center h-full min-h-[240px] overflow-hidden">
                   
                   {/* Ornate corner bevel details */}
                   <div className="absolute top-1 right-1 w-3 h-3 border-t-2 border-r-2 border-[#ffd700] pointer-events-none" />
@@ -1775,44 +1851,49 @@ export default function App() {
                       <span className="text-xs font-serif font-black text-stone-700">מודעת השבוע</span>
                     </div>
                   ) : (
-                    /* Display uploaded files or custom notices */
-                    settings.memorials.filter(mem => !mem.hidden).map((mem) => {
-                      const isFile = mem.type === 'file';
-                      const handleClick = () => {
-                        if (location.pathname === '/display') return;
-                        if (isFile && mem.fileData) {
-                          setViewingFile({
-                            ...mem.fileData,
-                            orientation: mem.orientation || 'portrait',
-                            scale: mem.scale || 100
-                          });
-                        }
-                      };
+                    /* Display uploaded files or custom notices - one at a time */
+                    <Slideshow
+                      className="w-full h-full min-h-[240px]"
+                      theme="light"
+                      enabled={settings.enableAutoScroll !== false}
+                      items={settings.memorials.filter(mem => !mem.hidden).map((mem) => {
+                        const isFile = mem.type === 'file';
+                        const handleClick = () => {
+                          if (location.pathname === '/display') return;
+                          if (isFile && mem.fileData) {
+                            setViewingFile({
+                              ...mem.fileData,
+                              orientation: mem.orientation || 'portrait',
+                              scale: mem.scale || 100
+                            });
+                          }
+                        };
 
-                      if (isFile && mem.fileData) {
+                        if (isFile && mem.fileData) {
+                          return (
+                            <div 
+                              key={mem.id} 
+                              onClick={handleClick}
+                              className="w-full h-full flex flex-col justify-center items-center overflow-hidden cursor-pointer"
+                            >
+                              <FileInlineRenderer 
+                                fileData={mem.fileData} 
+                                orientation={mem.orientation || 'portrait'} 
+                                pdfPageMode={mem.pdfPageMode}
+                                pdfSpecificPage={mem.pdfSpecificPage}
+                                rotation={mem.rotation}
+                              />
+                            </div>
+                          );
+                        }
+
                         return (
-                          <div 
-                            key={mem.id} 
-                            onClick={handleClick}
-                            className="w-full h-full flex flex-col justify-center items-center overflow-hidden cursor-pointer"
-                          >
-                            <FileInlineRenderer 
-                              fileData={mem.fileData} 
-                              orientation={mem.orientation || 'portrait'} 
-                              pdfPageMode={mem.pdfPageMode}
-                              pdfSpecificPage={mem.pdfSpecificPage}
-                              rotation={mem.rotation}
-                            />
+                          <div key={mem.id} className="text-center p-3 font-serif font-bold text-stone-800">
+                            {mem.name}
                           </div>
                         );
-                      }
-
-                      return (
-                        <div key={mem.id} className="text-center p-3 font-serif font-bold text-stone-800">
-                          {mem.name}
-                        </div>
-                      );
-                    })
+                      })}
+                    />
                   )}
                 </div>
               </AutoScrollContainer>
